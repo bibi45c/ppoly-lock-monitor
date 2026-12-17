@@ -8,6 +8,8 @@
 // 另记 inc：首轮回购资格截止（12/01 08:00 北京，区块 CUT_BLOCK）之后各地址转进锁仓合约的 pPOLY（加仓），
 // 页面用「当前锁仓量 − inc」得到满 30 天的锁仓量（公共节点没有历史状态，不能直接查截止时的 getLock）。
 // 种子里的 inc 是 12/17 从 BscScan 查到的截止后加仓（只有 0xa12d：12/01 后加了 1,400）。换下一轮时要改 CUT_BLOCK 并清空 inc。
+// 另记 unl：提前解锁记录 [时间, 地址, 锁类型, 锁仓量, 罚没, 徽章 tokenId, 交易哈希, 锁仓时间]，来自锁仓合约的提前解锁事件（罚 5%，徽章随之销毁）；
+// 种子里的 4 条是 12/17 从 BscScan 的已销毁徽章（#18 #21 #22 #36）及其 Break Lock / Create Lock 交易查到的。
 // 用法：node scripts/lock-costs.mjs <输出路径>
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -21,6 +23,8 @@ const PPOLY = '0x1d80392d12caaaf9e333bb0bb7f021eacf297fe6';
 const CLAIM = '0x4e1c45383d2bf75a726d6644b5afc578925c61f5';
 const STAKING = '0xde4da55b45c4634517111d3e4fd8f3a39c643bf9';
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+// 锁仓合约提前解锁事件 (owner, tokenId; lockType, amount, penalty, returned, …)，事件签名未公开，按 12/11 的解锁交易取 topic
+const EARLY_UNLOCK = '0xd537899c';
 // USDT, USDC, BUSD, FDUSD, USD1, U —— BSC 上均为 18 位小数
 const STABLES = new Set(['0x55d398326f99059ff775485246999027b3197955', '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d',
   '0xe9e7cea3dedca5984780bafc599bd69add087d56', '0xc5f0f7b66764f6ec8c8dff7ba683102295e16409',
@@ -69,6 +73,15 @@ async function loadBase() {
   if (existsSync(REPO)) { const j = JSON.parse(readFileSync(REPO, 'utf8')); if (j.v === V) cands.push(['repo', j]); }
   cands.sort((a, b) => b[1].block - a[1].block);
   if (!cands.length) throw new Error('no costs base');
+  // 仓库种子里补录的提前解锁记录并入基准（按徽章 tokenId 去重），这样补录不必等线上文件重建
+  const repo = cands.find((c) => c[0] === 'repo');
+  if (repo && cands[0][0] !== 'repo') {
+    const b = cands[0][1], byTok = new Map((repo[1].unl || []).map((u) => [u[5], u]));
+    // 同一徽章两边都有时取字段多的一份（种子补录了交易哈希和锁仓时间）
+    b.unl = (b.unl || []).map((u) => (byTok.get(u[5]) || []).length > u.length ? byTok.get(u[5]) : u);
+    const have = new Set(b.unl.map((u) => u[5]));
+    b.unl = b.unl.concat([...byTok.values()].filter((u) => !have.has(u[5]))).sort((x, y) => x[0] - y[0]);
+  }
   console.log(`costs base: ${cands[0][0]} @block ${cands[0][1].block}`);
   return cands[0][1];
 }
@@ -99,7 +112,7 @@ function write(j) {
 const base = await loadBase();
 try {
   const head = parseInt(await rpc(req('eth_blockNumber', []), { rpcs: [RPCS[0]] }), 16);
-  const j = { v: V, block: base.block, t: Math.floor(Date.now() / 1000), a: structuredClone(base.a), inc: { ...(base.inc || {}) }, gaps: (base.gaps || []).slice() };
+  const j = { v: V, block: base.block, t: Math.floor(Date.now() / 1000), a: structuredClone(base.a), unl: (base.unl || []).slice(), inc: { ...(base.inc || {}) }, gaps: (base.gaps || []).slice() };
   let from = base.block + 1;
   if (head - from > MAX_GAP) { j.gaps.push([from, head - MAX_GAP - 1]); from = head - MAX_GAP; }
   // 只有 publicnode 提供近一天的 getLogs；它对过老区块会静默返回空，所以跨度要控制在 MAX_GAP 内
@@ -107,6 +120,26 @@ try {
   for (let b = from; b <= head; b += CHUNK) {
     const e = Math.min(b + CHUNK - 1, head);
     logs.push(...await rpc(req('eth_getLogs', [{ address: PPOLY, topics: [TRANSFER], fromBlock: '0x' + b.toString(16), toBlock: '0x' + e.toString(16) }]), { rpcs: [RPCS[0]] }));
+  }
+  // 提前解锁事件；锁仓时间取解锁前的线上快照（解锁后链上 getLock 已清空），取不到记 0
+  let snapLocks = [];
+  try { const r = await fetch(LIVE.replace('costs.json', 'snapshot.json') + '?t=' + Date.now(), { signal: AbortSignal.timeout(20000) }); if (r.ok) snapLocks = (await r.json()).locks || []; }
+  catch (e) { console.log('snapshot for unlock createdAt unavailable:', e.message); }
+  const seenTok = new Set(j.unl.map((u) => u[5]));
+  for (let b = from; b <= head; b += CHUNK) {
+    const e = Math.min(b + CHUNK - 1, head);
+    const ev = await rpc(req('eth_getLogs', [{ address: STAKING, fromBlock: '0x' + b.toString(16), toBlock: '0x' + e.toString(16) }]), { rpcs: [RPCS[0]] });
+    for (const l of ev) {
+      if (!l.topics[0].startsWith(EARLY_UNLOCK) || l.topics.length < 3) continue;
+      const tok = Number(BigInt(l.topics[2]));
+      if (seenTok.has(tok)) continue;
+      const w = l.data.slice(2).match(/.{64}/g).map((x) => BigInt('0x' + x));
+      const blk = await rpc(req('eth_getBlockByNumber', [l.blockNumber, false]));
+      const own = addr(l.topics[1]), prev = snapLocks.find((x) => x[1].toLowerCase() === own);
+      j.unl.push([parseInt(blk.timestamp, 16), own, Number(w[0]), r4(amt('0x' + w[1].toString(16))), r4(amt('0x' + w[2].toString(16))), tok,
+        l.transactionHash, prev ? prev[5] : 0]);
+      seenTok.add(tok);
+    }
   }
   const byTx = new Map();
   for (const l of logs) {

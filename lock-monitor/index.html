@@ -165,6 +165,10 @@
     .tag.m6 { background: var(--acc-soft); color: var(--acc); }
     .tag.ipo { background: color-mix(in srgb, var(--acc-2) 18%, transparent); color: var(--acc-2); }
     .tag.act { background: color-mix(in srgb, var(--acc-3) 18%, transparent); color: var(--acc-3); }
+    .tag.unl { background: color-mix(in srgb, #e5484d 16%, transparent); color: #e5484d; }
+    .tag.grp { margin-left: 6px; background: color-mix(in srgb, var(--sub) 18%, transparent); color: var(--ink); cursor: help; }
+    .tag.grp.off { background: color-mix(in srgb, var(--acc-2) 20%, transparent); color: var(--acc-2); }
+    .feed small { color: var(--sub); font-size: 11.5px; }
 
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th { text-align: right; font-weight: 500; color: var(--sub); font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
@@ -202,6 +206,15 @@
       transform: rotate(45deg) translateY(-2px); transition: transform .2s; }
     .more[open] summary::after { transform: rotate(-135deg) translateX(-2px); }
     .more summary:hover { color: var(--acc); }
+    /* 锁仓地址表：前 20 行常显，其余同一张表里折叠，列宽上下一致；按钮始终在卡片最下面 */
+    table.fold tr.extra { display: none; }
+    .toggle { margin-top: 8px; background: none; border: 0; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; color: var(--sub); font: inherit; font-size: 13px; padding: 4px 2px; }
+    .toggle::after { content: ""; width: 7px; height: 7px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+      transform: rotate(45deg) translateY(-2px); transition: transform .2s; }
+    .toggle.open::after { transform: rotate(-135deg) translateX(-2px); }
+    .toggle:hover { color: var(--acc); }
+    /* 满 30 天锁仓少于当前锁仓量（截止后有加仓） */
+    .short { background: color-mix(in srgb, #f5b400 28%, transparent); border-radius: 6px; padding: 1px 6px; }
     .more .facts, .more .tblwrap { margin-top: 10px; }
 
     @media (max-width: 860px) {
@@ -315,7 +328,13 @@
   <section class="panel">
     <div class="ptitle"><b>锁仓地址</b><span id="tblNote">按锁仓量排序</span></div>
     <div class="tblwrap"><table id="tbl"></table></div>
-    <details class="more" id="tblMore" style="display:none"><summary id="tblMoreText">展开其余地址</summary><div class="tblwrap"><table id="tbl2"></table></div></details>
+    <button class="toggle" id="tblMore" type="button" style="display:none"></button>
+  </section>
+
+  <section class="panel" id="unlPanel" hidden>
+    <div class="ptitle"><b>提前解锁明细</b><span id="unlNote"></span></div>
+    <div class="tblwrap"><table id="unlTbl"></table></div>
+    <button class="toggle" id="unlMore" type="button" style="display:none"></button>
   </section>
 
   <section class="panel">
@@ -446,7 +465,7 @@ async function readChain() {
 }
 
 // ---------- state ----------
-let S = null, hist = [], price = null, costs = null, costsAt = 0;
+let S = null, hist = [], price = null, costs = null, costsAt = 0, groups = {};
 const L = (l) => {
   const o = { tokenId: l[0], owner: l[1], type: l[2], amount: l[3], usdtBase: l[4], createdAt: l[5], lockStart: l[6], lockEnd: l[7],
     convertedAt: l[8] || 0, lastAccrual: l[9] || 0, wallet: Number.isFinite(l[10]) ? l[10] : NaN };
@@ -507,18 +526,23 @@ function render() {
   drawPrice(locks, total);
   drawFeed(locks);
   drawTable(locks, total);
+  drawUnl();
   const a = hlAddr; hlAddr = null; setHl(a); // 每分钟重画后保留当前高亮
 }
 
 // 鼠标停在任一地址行（最近锁仓 / 锁仓地址表）时，两处同一地址一起高亮
 let hlAddr = null;
+// 停在关联标签上时，同组地址一起高亮（键为 g:组号）
 function setHl(a) {
   if (a === hlAddr) return;
   hlAddr = a;
   document.querySelectorAll('[data-addr].hl').forEach((e) => e.classList.remove('hl'));
-  if (a) document.querySelectorAll(`[data-addr="${a}"]`).forEach((e) => e.classList.add('hl'));
+  if (a) document.querySelectorAll(a.startsWith('g:') ? `[data-g="${a.slice(2)}"]` : `[data-addr="${a}"]`).forEach((e) => e.classList.add('hl'));
 }
-document.addEventListener('mouseover', (e) => { const el = e.target.closest('[data-addr]'); setHl(el ? el.dataset.addr : null); });
+document.addEventListener('mouseover', (e) => {
+  const g = e.target.closest('[data-grp]'), el = e.target.closest('[data-addr]');
+  setHl(g ? 'g:' + g.dataset.grp : el ? el.dataset.addr : null);
+});
 
 function drawChart(locks) {
   const svg = $('svg'), W = 640, H = 300, P = { l: 52, r: 44, t: 14, b: 28 };
@@ -601,13 +625,21 @@ function drawPrice(locks, total) {
 
 const typeTag = (t) => t === 1 ? '<span class="tag ipo">IPO</span>' : '<span class="tag m6">6 个月</span>';
 const addrLink = (a) => `<a class="mono" href="https://bscscan.com/address/${a}" target="_blank" rel="noopener" title="${a}">${short(a)}</a>`;
+// 关联地址（labels.json，人工整理）：标签悬停显示依据并高亮同组
+const grpOf = (a) => groups[a.toLowerCase()];
+const grpAttr = (a) => { const g = grpOf(a); return g ? ` data-g="${g.id}"` : ''; };
+const grpTag = (a) => { const g = grpOf(a); return g ? `<span class="tag grp${g.id === 'O' ? ' off' : ''}" data-grp="${g.id}" title="${esc(g.why)}">${esc(g.id === 'O' ? '官方关联' : g.id)}</span>` : ''; };
 
 function drawFeed(locks) {
   // 按最近一次动作排序（新锁、加仓、转 IPO）；链上只存当前状态，加仓行显示加仓后的总量
-  const rec = locks.slice().sort((a, b) => b.lastAct - a.lastAct).slice(0, 6);
+  // 提前解锁（锁仓合约事件，罚 5%，徽章销毁）也并进来；这些地址已不在锁仓列表里
   const actTag = (l) => l.act === 'add' ? '<span class="tag act" title="加仓后总量">加仓</span> ' : l.act === 'conv' ? '<span class="tag act">转 IPO</span> ' : '';
-  $('feedNote').textContent = `共 ${locks.length} 个 · 含加仓`;
-  $('feed').innerHTML = rec.map((l) => `<div data-addr="${l.owner.toLowerCase()}"><span class="t">${bj(l.lastAct)}</span>${addrLink(l.owner)}<span>${actTag(l)}${typeTag(l.type)} <b>${fmt(l.amount)}</b></span></div>`).join('') || '<div>暂无</div>';
+  const unl = (costs && costs.unl) || [];
+  const ev = locks.map((l) => [l.lastAct, `<div data-addr="${l.owner.toLowerCase()}"${grpAttr(l.owner)}><span class="t">${bj(l.lastAct)}</span>${addrLink(l.owner)}<span>${actTag(l)}${typeTag(l.type)} <b>${fmt(l.amount)}</b></span></div>`])
+    .concat(unl.map(([t, a, ty, amt, pen, id]) => [t, `<div data-addr="${a}"${grpAttr(a)}><span class="t">${bj(t)}</span>${addrLink(a)}<span><span class="tag unl" title="提前解锁：退回 ${fmt(amt - pen)}，罚没 ${fmt(pen)}（5%），徽章 #${id} 销毁">提前解锁</span> ${typeTag(ty)} <b>−${fmt(amt)}</b></span></div>`]))
+    .sort((a, b) => b[0] - a[0]).slice(0, 6);
+  $('feedNote').textContent = `共 ${locks.length} 个 · 含加仓` + (unl.length ? ` · 提前解锁 ${unl.length} 次` : '');
+  $('feed').innerHTML = ev.map((x) => x[1]).join('') || '<div>暂无</div>';
 }
 
 // 购入均价：认购（分发合约转入）按 $15.5，二级买入按实付稳定币；别的地址转入、LP 撤出无法定价，不计入
@@ -625,6 +657,18 @@ function costCell(owner) {
   return `<td><span class="tip-u${q < uq ? ' weak' : ''}" title="${esc(parts.join('\n'))}">$${fmt(avg)}</span></td>`;
 }
 
+const TOP = 20;
+let tblOpen = false;
+function syncFold(n) {
+  const b = $('tblMore');
+  b.style.display = n > TOP ? '' : 'none';
+  b.classList.toggle('open', tblOpen);
+  b.textContent = tblOpen ? '收起' : `展开其余 ${n - TOP} 个地址`;
+  $('tbl').classList.toggle('fold', !tblOpen);
+}
+// 收起后按钮跟着表格上移，滚回按钮所在位置，避免视口停在表格下方的空白处
+$('tblMore').onclick = () => { tblOpen = !tblOpen; syncFold(S.locks.length); if (!tblOpen) $('tblMore').scrollIntoView({ block: 'nearest' }); };
+
 function drawTable(locks, total) {
   const rows = locks.slice().sort((a, b) => b.amount - a.amount || a.createdAt - b.createdAt);
   const head = '<tr><th>#</th><th>地址</th><th>类型</th><th>数量</th><th>占比</th>'
@@ -637,25 +681,62 @@ function drawTable(locks, total) {
       ? `<span class="tip-u" title="徽章 ${bj(l.createdAt)} 获得，到 12/31 首轮回购不足 30 天，无资格参与本轮回购">${bj(l.lockStart)}</span>`
       : bj(l.lockStart);
     const held = inelig ? '—'
-      : l.inc > 0 ? `<span class="tip-u" title="12/01 08:00 后加仓 ${fmt(l.inc)}，到 12/31 不满 30 天，不计入">${fmt(l.held)}</span>`
+      : l.inc > 0 ? `<span class="tip-u short" title="12/01 08:00 后加仓 ${fmt(l.inc)}，到 12/31 不满 30 天，不计入">${fmt(l.held)}</span>`
       : l.heldGuess ? `<span class="tip-u weak" title="截止后有过加仓或转换，但加仓数据未加载，暂按当前锁仓量计">${fmt(l.held)}?</span>`
       : fmt(l.held);
     const sell = inelig || !Number.isFinite(l.sell) ? '—'
       : `<span class="tip-u${l.sell > 0 ? '' : ' weak'}" title="钱包余额 ${fmt(l.wallet)} 与满 30 天锁仓 ${fmt(l.held)} 取小">${fmt(l.sell)}</span>`;
-    return `<tr data-addr="${l.owner.toLowerCase()}"${inelig ? ' class="inelig"' : ''}><td>${i + 1}</td><td>${addrLink(l.owner)}</td><td>${typeTag(l.type)}</td><td><b>${fmt(l.amount)}</b></td>
+    const cls = [inelig && 'inelig', i >= TOP && 'extra'].filter(Boolean).join(' ');
+    return `<tr data-addr="${l.owner.toLowerCase()}"${grpAttr(l.owner)}${cls ? ` class="${cls}"` : ''}><td>${i + 1}</td><td>${addrLink(l.owner)}${grpTag(l.owner)}</td><td>${typeTag(l.type)}</td><td><b>${fmt(l.amount)}</b></td>
     <td>${(l.amount / total * 100).toFixed(1)}%</td><td>${held}</td><td>${fmt(l.wallet)}</td><td>${sell}</td>${costCell(l.owner.toLowerCase())}
     <td>${when}</td><td>${l.type === 1 ? 'IPO 后' : bj(l.lockEnd, true).slice(0, 10)}</td></tr>`;
   };
-  const TOP = 20;
-  $('tbl').innerHTML = head + rows.slice(0, TOP).map(tr).join('');
-  if (rows.length > TOP) {
-    $('tblMore').style.display = '';
-    $('tblMoreText').textContent = `展开其余 ${rows.length - TOP} 个地址`;
-    $('tbl2').innerHTML = head + rows.slice(TOP).map((l, i) => tr(l, i + TOP)).join('');
-  } else $('tblMore').style.display = 'none';
+  $('tbl').innerHTML = head + rows.map(tr).join('');
+  syncFold(rows.length);
   const nIn = locks.filter((l) => l.createdAt > ELIG_CUT).length;
-  $('tblNote').textContent = `按锁仓量排序 · 合约 activeLockCount ${S.activeLockCount}` + (nIn ? ` · 灰色 ${nIn} 个：徽章到 12/31 不满 30 天，无本轮回购资格` : '');
+  $('tblNote').textContent = `按锁仓量排序 · 合约 activeLockCount ${S.activeLockCount}` + (nIn ? ` · 灰色 ${nIn} 个：徽章到 12/31 不满 30 天，无本轮回购资格` : '')
+    + (Object.keys(groups).length ? ' · 同字母标签为关联地址' : '');
 }
+
+// 提前解锁明细：默认显示最近 5 条；现钱包余额实时读链，看解锁后有没有转走或卖出
+const UNL_TOP = 5;
+let unlOpen = false, unlBal = {}, unlBalAt = 0;
+const txLink = (h) => h ? `<a class="mono" href="https://bscscan.com/tx/${h}" target="_blank" rel="noopener" title="${h}">${h.slice(0, 8)}…</a>` : '—';
+async function loadUnlBal(addrs) {
+  if (Date.now() - unlBalAt < 60000 && addrs.every((a) => a in unlBal)) return;
+  unlBalAt = Date.now();
+  try {
+    const res = await batch(addrs.map((a) => call(PPOLY, SEL.balanceOf, a)));
+    addrs.forEach((a, k) => { unlBal[a] = res[k] ? toNum(BigInt(res[k])) : NaN; });
+    drawUnl(true);
+  } catch (e) { /* 读不到就显示 — */ }
+}
+function drawUnl(noFetch) {
+  const unl = ((costs && costs.unl) || []).slice().sort((a, b) => b[0] - a[0]);
+  $('unlPanel').hidden = !unl.length;
+  if (!unl.length) return;
+  const head = '<tr><th>解锁（北京）</th><th>地址</th><th>类型</th><th>解锁量</th><th title="提前解锁罚没 5%">罚没</th><th>到手</th>'
+    + '<th title="从首次锁仓（拿到徽章）到解锁">锁了</th><th title="地址钱包里现在的 pPOLY">现钱包余额</th><th title="解锁时销毁的徽章">徽章</th><th>交易</th></tr>';
+  const tr = ([t, a, ty, amt, pen, id, tx, c], i) => {
+    const got = amt - pen, bal = unlBal[a];
+    const dur = c ? `<span class="tip-u" title="锁仓于 ${bj(c)}">${((t - c) / 86400).toFixed(1)} 天</span>` : '—';
+    const balCell = !Number.isFinite(bal) ? '—'
+      : `<span class="tip-u${bal < 0.01 ? ' weak' : ''}" title="解锁到手 ${fmt(got)}，现在钱包 ${fmt(bal)}${bal < got - 0.01 ? `\n比到手少 ${fmt(got - bal)}，已转出或卖出` : ''}">${fmt(bal)}</span>`;
+    return `<tr data-addr="${a}"${grpAttr(a)}${i >= UNL_TOP ? ' class="extra"' : ''}><td>${bj(t)}</td><td>${addrLink(a)}${grpTag(a)}</td><td>${typeTag(ty)}</td>
+    <td><b>${fmt(amt)}</b></td><td>${fmt(pen)}</td><td>${fmt(got)}</td><td>${dur}</td><td>${balCell}</td>
+    <td><a href="https://bscscan.com/nft/${BADGE}/${id}" target="_blank" rel="noopener">#${id}</a></td><td>${txLink(tx)}</td></tr>`;
+  };
+  $('unlTbl').innerHTML = head + unl.map(tr).join('');
+  $('unlTbl').classList.toggle('fold', !unlOpen);
+  const b = $('unlMore');
+  b.style.display = unl.length > UNL_TOP ? '' : 'none';
+  b.classList.toggle('open', unlOpen);
+  b.textContent = unlOpen ? '收起' : `展开其余 ${unl.length - UNL_TOP} 条`;
+  const amt = unl.reduce((s, u) => s + u[3], 0), pen = unl.reduce((s, u) => s + u[4], 0);
+  $('unlNote').textContent = `共 ${unl.length} 次 · 解锁 ${fmt(amt)} · 罚没 ${fmt(pen)} pPOLY · 按时间倒序`;
+  if (!noFetch) loadUnlBal([...new Set(unl.map((u) => u[1]))]);
+}
+$('unlMore').onclick = () => { unlOpen = !unlOpen; drawUnl(true); if (!unlOpen) $('unlMore').scrollIntoView({ block: 'nearest' }); };
 
 // ---------- data flow ----------
 function setLive(state, text) { const el = $('live'); el.className = 'live ' + state; $('liveText').textContent = text; }
@@ -713,7 +794,15 @@ function tick() { countdown($('cdAnn'), ANNOUNCE, '已到公告时间'); countdo
 tick();
 setInterval(tick, 1000);
 
-Promise.all([loadCosts(), loadSnapshot()]).then(refresh);
+async function loadLabels() {
+  try {
+    const r = await fetch('./labels.json?t=' + Math.floor(Date.now() / 3600000));
+    if (!r.ok) return;
+    for (const g of (await r.json()).groups) for (const a of g.addrs) groups[a.toLowerCase()] = g;
+  } catch {}
+}
+
+Promise.all([loadCosts(), loadLabels(), loadSnapshot()]).then(refresh);
 setInterval(refresh, REFRESH);
 </script>
 </body>

@@ -1,0 +1,55 @@
+{
+ "v": 1,
+ "note": "2026-12-17 依据 BscScan：锁仓地址之间的 pPOLY 转账、首笔 gas 来源（Funded By）。交易所热钱包、路由、池子等共同来源不算关联。",
+ "groups": [
+  {
+   "id": "A",
+   "label": "关联 A",
+   "why": "6 个地址之间来回转 pPOLY（10ba 分给 590a/bd72/5101/0c18 各 50，四个再各转 80 给 4a34）",
+   "addrs": [
+    "0x10ba23843847906220bc7e58c801d19bfec8c601",
+    "0x590a5d7832ddab7f7cfb2114f3969b6f770a7bab",
+    "0xbd721198207409097b75ca0260c5fb8106e6c70c",
+    "0x510119f26d64106081561da8e4a89d3082f2aaed",
+    "0x0c185cb5caf12b2357ba2d233afd3f2fecbfd697",
+    "0x4a3442780807a8c20fcb3f343147a1986616792d"
+   ]
+  },
+  {
+   "id": "B",
+   "label": "关联 B",
+   "why": "faad 给 fa3a 打了第一笔 gas；两者互转 pPOLY（faad→fa3a 1,000，fa3a→faad 450）",
+   "addrs": [
+    "0xfa3ac357e488b5243901258080f05888c670cd0a",
+    "0xfaadf6418ed39f7ebe020d071113384bc9535c83"
+   ]
+  },
+  {
+   "id": "C",
+   "label": "关联 C",
+   "why": "970e 给 c2c4 打了第一笔 gas",
+   "addrs": [
+    "0x970ea32f2da3e649afd9bb9061ac97d43ba2d1ef",
+    "0xc2c469722a95e3a2ca0d6fe3bc3f20c7651f8007"
+   ]
+  },
+  {
+   "id": "D",
+   "label": "关联 D",
+   "why": "9af8 直接转给 4830 共 2,000 pPOLY",
+   "addrs": [
+    "0x9af8beae27e8a4908f077adb98e237be1ff60958",
+    "0x483019461dd709dba18f7ac57523e0ece1c732c7"
+   ]
+  },
+  {
+   "id": "O",
+   "label": "官方关联",
+   "why": "0x6396 的 USDT 来自 Paimon 合约部署者 0xf3f8，是主池做市地址；d31b 给 6396 打了第一笔 gas，6396 又转给 d31b 100 pPOLY",
+   "addrs": [
+    "0x63967710409837d343df95e8425a26ad0c1ee25c",
+    "0xd31bc6cfa5abf36acb12825de18afac0a2861547"
+   ]
+  }
+ ]
+}
