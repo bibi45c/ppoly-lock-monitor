@@ -12,6 +12,7 @@ pPOLY 锁仓看板（非官方）：实时统计 Paimon pPOLY「Unicorn HODLer�
 |---|---|
 | `lock-monitor/` | 看板页面（单个 `index.html`，无构建步骤） |
 | `scripts/lock-snapshot.mjs` | 锁仓快照：Pages 构建时运行，输出 `_site/lock-monitor/snapshot.json` |
+| `scripts/lock-costs.mjs` | 购入均价：Pages 构建时增量扫链，输出 `_site/lock-monitor/costs.json` |
 | `scripts/build.mjs` | 模板自带的站点构建脚本 |
 
 ## 数据来源
@@ -30,10 +31,25 @@ pPOLY 锁仓看板（非官方）：实时统计 Paimon pPOLY「Unicorn HODLer�
 
 快照字段 `locks` 为列式数组：`[tokenId, owner, lockType, amount, usdtBase, createdAt, lockStart, lockEnd, convertedAt, lastAccrualTime, walletBalance]`（`walletBalance` 为该地址钱包内未锁的 pPOLY；末两列为后加，旧快照可能缺）。
 
+## 购入均价
+
+`costs.json` 的 `a` 字段为每个地址 `[认购量, 二级买入量, 买入花费, 无法定价量]`，`block` 为已扫到的区块：
+
+- 认购：来自分发合约 `0x4e1c45383d2bf75a726d6644b5afc578925c61f5` 的转入，按发行价 $15.5 计
+- 二级买入：同一笔交易里该地址付出了稳定币（USDT / USDC / BUSD / FDUSD / USD1 / U），价格 = 付出稳定币 ÷ 净收到 pPOLY
+- 无法定价：别的地址转入、LP 撤出等，不计入均价，只在悬停提示里列出
+
+公共 RPC 不再提供老区块的 `eth_getLogs`（publicnode 只保留约一天），所以历史部分是 2026-12-17 用 BscScan 逐地址回填 47 个锁仓地址的种子 `lock-monitor/costs.json`（截至区块 139845239）。之后由工作流每次从线上 `costs.json` 的 `block` 接着扫 pPOLY Transfer 并读收据累加；断档超过 15 万个区块会跳过并记入 `gaps`。种子之后才首次锁仓、且更早就持有 pPOLY 的地址，更早的买入没有记录，需要再回填。
+
+`inc` 字段为首轮资格截止（12/01 08:00 北京，区块 136706449）之后各地址转入锁仓合约的 pPOLY（加仓），页面以「当前锁仓量 − inc」作为满 30 天锁仓量，再与钱包余额取小得到「可卖给回购」。公共节点没有历史状态，无法直接查截止时的 `getLock`；种子里的 inc 来自 BscScan（截止后只有 0xa12d 加仓 1,400）。换下一轮回购时要改 `scripts/lock-costs.mjs` 的 `CUT_BLOCK` 并清空 `inc`。
+
+页面「锁仓地址」表中，徽章获得时间（`createdAt`）晚于首轮回购日前 30 天的行置灰，表示无本轮回购资格（官方口径：持有徽章满 30 天；快照细则未公布）。
+
 ## 本地预览
 
 ```bash
 node scripts/build.mjs
 node scripts/lock-snapshot.mjs _site/lock-monitor/snapshot.json
+node scripts/lock-costs.mjs _site/lock-monitor/costs.json
 npx serve _site
 ```

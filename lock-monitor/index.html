@@ -93,6 +93,8 @@
     .kv em { font-style: normal; font-weight: 400; color: var(--sub); margin: 0 6px; }
     .kv b .c2 { color: var(--acc-2); }
     .kv b .c1 { color: var(--acc); }
+    .kv.elig { padding-top: 14px; }
+    .kv.elig small { font-size: 12px; font-weight: 500; color: var(--sub); margin-left: 4px; }
     .gauge { position: relative; width: 180px; height: 180px; }
     .gauge svg { width: 100%; height: 100%; transform: rotate(-90deg); }
     .gauge .c { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
@@ -176,6 +178,11 @@
     #feed > div.hl { background: var(--acc-soft); border-color: var(--acc); }
     tr.hl td { background: var(--acc-soft); }
     tr.hl td:first-child { box-shadow: inset 3px 0 0 var(--acc); }
+    /* 徽章持有不足 30 天，无本轮回购资格 */
+    tr.inelig > td { opacity: .45; }
+    tr.inelig.hl > td { opacity: .8; }
+    .tip-u { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
+    td .weak { color: var(--sub); }
 
     .facts { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
     .facts > div { grid-column: span 2; background: var(--chip); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
@@ -271,6 +278,11 @@
       <div class="mk now" id="mkNow"></div><div class="mk ev" id="mkAnn"></div>
       <div class="ends" style="left:0">11/16 锁仓上线</div><div class="ends" style="right:0">12/31 首轮回购</div>
     </div>
+    <div class="kv elig">
+      <div><span title="徽章在 12/01 08:00（首轮回购前 30 天）之前获得">有资格地址</span><b><span id="eN">—</span><em>/</em><span id="eAll">—</span></b></div>
+      <div><span title="12/01 08:00 时已经锁着、到 12/31 满 30 天的 pPOLY；之后的加仓不算">满 30 天锁仓</span><b id="eHeld">—</b></div>
+      <div><span title="每个有资格地址取「钱包里未锁的 pPOLY」与「满 30 天锁仓量」中较小的一个，再加总">可卖给回购</span><b id="eSell">—</b></div>
+    </div>
   </section>
 
   <section class="two">
@@ -349,6 +361,8 @@ const SEL = { ownerOf: '6352211e', getLock: '6b9db4e6', totalLocked: '05a9f274',
 const RPCS = ['https://bsc-rpc.publicnode.com', 'https://bsc-dataseed.bnbchain.org'];
 const T = (y, m, d, h = 0) => Date.UTC(y, m - 1, d, h) / 1000;
 const LAUNCH = T(2026, 11, 16), ANNOUNCE = T(2026, 12, 24), ROUND1 = T(2026, 12, 31);
+// 官方（TG 管理员 11/20）：持有徽章满 30 天才能参与回购；快照细则未公布，这里按首轮回购日往前 30 天算
+const ELIG_CUT = ROUND1 - 30 * 86400;
 const BATCH = 40, MISS_LIMIT = 8, REFRESH = 60000;
 
 const $ = (id) => document.getElementById(id);
@@ -432,13 +446,20 @@ async function readChain() {
 }
 
 // ---------- state ----------
-let S = null, hist = [], price = null;
+let S = null, hist = [], price = null, costs = null, costsAt = 0;
 const L = (l) => {
   const o = { tokenId: l[0], owner: l[1], type: l[2], amount: l[3], usdtBase: l[4], createdAt: l[5], lockStart: l[6], lockEnd: l[7],
     convertedAt: l[8] || 0, lastAccrual: l[9] || 0, wallet: Number.isFinite(l[10]) ? l[10] : NaN };
   // 最近一次动作：6 个月锁加仓会重置 lockStart；lastAccrualTime 在加仓时也会更新（IPO 锁靠它）；转 IPO 记 convertedAt
   o.lastAct = Math.max(o.createdAt, o.lockStart, o.lastAccrual, o.convertedAt);
   o.act = o.convertedAt && o.convertedAt === o.lastAct ? 'conv' : o.lastAct > o.createdAt ? 'add' : 'new';
+  // 回购资格：徽章（首次锁仓）要早于截止；满 30 天的量 = 当前锁仓 − 截止后的加仓（costs.inc，由工作流扫链累计）
+  const a = o.owner.toLowerCase();
+  o.elig = o.createdAt <= ELIG_CUT;
+  o.inc = o.elig && costs && costs.inc ? Math.min(costs.inc[a] || 0, o.amount) : 0;
+  o.held = o.elig ? o.amount - o.inc : 0;
+  o.heldGuess = o.elig && !costs && o.lastAct > ELIG_CUT; // 均价数据没加载到，又在截止后动过，满 30 天量不确定
+  o.sell = Number.isFinite(o.wallet) ? Math.min(o.wallet, o.held) : NaN;
   return o;
 };
 
@@ -472,6 +493,14 @@ function render() {
   $('mkAnn').style.left = pos(ANNOUNCE) + '%'; $('mkAnn').textContent = '12/24 公告';
   // 两个标记靠太近时把「现在」的文字收短
   $('mkNow').textContent = Math.abs(pos(t) - pos(ANNOUNCE)) < 18 ? '现在' : '现在 ' + bjDay(t);
+
+  // 回购资格汇总
+  const el = locks.filter((l) => l.elig);
+  const held = el.reduce((s, l) => s + l.held, 0);
+  const sell = el.reduce((s, l) => s + (Number.isFinite(l.sell) ? l.sell : 0), 0);
+  $('eN').textContent = el.length; $('eAll').textContent = n;
+  $('eHeld').innerHTML = `${fmt0(held)}<small>${total ? (held / total * 100).toFixed(0) : 0}%</small>`;
+  $('eSell').innerHTML = `${fmt0(sell)}<small>pPOLY</small>`;
 
   drawChart(locks);
   drawCols(amts);
@@ -565,7 +594,7 @@ function drawPrice(locks, total) {
     ['较发行价 $15.5', Number.isFinite(p) ? (() => { const r = (p / ISSUE - 1) * 100;
       return `<span class="${r >= 0 ? 'up' : 'dn'} strong">${r >= 0 ? '+' : ''}${r.toFixed(1)}%</span>`; })() : '—'],
     ['锁仓均价（锁仓时）', `$${fmt(entry, 2)}`],
-    ['按 $15.5 卖满回购上限', usd(total * ISSUE)],
+    ['可卖给回购 × $15.5', usd(locks.reduce((s, l) => s + (l.elig && Number.isFinite(l.sell) ? l.sell : 0), 0) * ISSUE)],
     ['24h 成交额', price && Number.isFinite(price.vol) ? usd(price.vol) : '—'],
   ].map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
 }
@@ -581,12 +610,42 @@ function drawFeed(locks) {
   $('feed').innerHTML = rec.map((l) => `<div data-addr="${l.owner.toLowerCase()}"><span class="t">${bj(l.lastAct)}</span>${addrLink(l.owner)}<span>${actTag(l)}${typeTag(l.type)} <b>${fmt(l.amount)}</b></span></div>`).join('') || '<div>暂无</div>';
 }
 
+// 购入均价：认购（分发合约转入）按 $15.5，二级买入按实付稳定币；别的地址转入、LP 撤出无法定价，不计入
+function costCell(owner) {
+  const g = costs && costs.a[owner];
+  if (!g) return `<td><span class="weak tip-u" title="${costs ? '没有这个地址的转入记录' : '均价数据未加载'}">—</span></td>`;
+  const [pq, bq, bc, uq] = g, q = pq + bq;
+  const parts = [];
+  if (pq > 0) parts.push(`认购 ${fmt(pq)} 个 @ $15.50`);
+  if (bq > 0) parts.push(`二级买入 ${fmt(bq)} 个，均价 $${fmt(bc / bq)}`);
+  if (uq > 0.01) parts.push(`别的地址转入 / LP 撤出 ${fmt(uq)} 个，无法定价，未计入`);
+  if (q <= 0) return `<td><span class="weak tip-u" title="${esc(parts.join('\n') || '无记录')}\n没有认购或买入记录，无法估算">—</span></td>`;
+  const avg = (pq * ISSUE + bc) / q;
+  // 能定价的数量不到全部转入的一半时，均价只代表一小部分，用浅色提示
+  return `<td><span class="tip-u${q < uq ? ' weak' : ''}" title="${esc(parts.join('\n'))}">$${fmt(avg)}</span></td>`;
+}
+
 function drawTable(locks, total) {
   const rows = locks.slice().sort((a, b) => b.amount - a.amount || a.createdAt - b.createdAt);
-  const head = '<tr><th>#</th><th>地址</th><th>类型</th><th>数量</th><th>占比</th><th title="地址钱包里未锁的 pPOLY">钱包余额</th><th>锁仓时价格</th><th>锁仓（北京）</th><th>到期</th></tr>';
-  const tr = (l, i) => `<tr data-addr="${l.owner.toLowerCase()}"><td>${i + 1}</td><td>${addrLink(l.owner)}</td><td>${typeTag(l.type)}</td><td><b>${fmt(l.amount)}</b></td>
-    <td>${(l.amount / total * 100).toFixed(1)}%</td><td>${fmt(l.wallet)}</td><td>${l.amount ? '$' + fmt(l.usdtBase / l.amount) : '—'}</td>
-    <td>${bj(l.lockStart)}</td><td>${l.type === 1 ? 'IPO 后' : bj(l.lockEnd, true).slice(0, 10)}</td></tr>`;
+  const head = '<tr><th>#</th><th>地址</th><th>类型</th><th>数量</th><th>占比</th>'
+    + '<th title="12/01 08:00 时已锁着、到 12/31 满 30 天的 pPOLY；之后的加仓不算">满 30 天</th>'
+    + '<th title="地址钱包里未锁的 pPOLY">钱包余额</th><th title="钱包余额与满 30 天锁仓量取小：回购卖的是钱包里未锁的 pPOLY，上限为锁仓量">可卖给回购</th>'
+    + '<th title="认购按 $15.5，二级买入按实付稳定币；别的地址转入、LP 撤出不计入">购入均价</th><th>锁仓（北京）</th><th>到期</th></tr>';
+  const tr = (l, i) => {
+    const inelig = !l.elig;
+    const when = inelig
+      ? `<span class="tip-u" title="徽章 ${bj(l.createdAt)} 获得，到 12/31 首轮回购不足 30 天，无资格参与本轮回购">${bj(l.lockStart)}</span>`
+      : bj(l.lockStart);
+    const held = inelig ? '—'
+      : l.inc > 0 ? `<span class="tip-u" title="12/01 08:00 后加仓 ${fmt(l.inc)}，到 12/31 不满 30 天，不计入">${fmt(l.held)}</span>`
+      : l.heldGuess ? `<span class="tip-u weak" title="截止后有过加仓或转换，但加仓数据未加载，暂按当前锁仓量计">${fmt(l.held)}?</span>`
+      : fmt(l.held);
+    const sell = inelig || !Number.isFinite(l.sell) ? '—'
+      : `<span class="tip-u${l.sell > 0 ? '' : ' weak'}" title="钱包余额 ${fmt(l.wallet)} 与满 30 天锁仓 ${fmt(l.held)} 取小">${fmt(l.sell)}</span>`;
+    return `<tr data-addr="${l.owner.toLowerCase()}"${inelig ? ' class="inelig"' : ''}><td>${i + 1}</td><td>${addrLink(l.owner)}</td><td>${typeTag(l.type)}</td><td><b>${fmt(l.amount)}</b></td>
+    <td>${(l.amount / total * 100).toFixed(1)}%</td><td>${held}</td><td>${fmt(l.wallet)}</td><td>${sell}</td>${costCell(l.owner.toLowerCase())}
+    <td>${when}</td><td>${l.type === 1 ? 'IPO 后' : bj(l.lockEnd, true).slice(0, 10)}</td></tr>`;
+  };
   const TOP = 20;
   $('tbl').innerHTML = head + rows.slice(0, TOP).map(tr).join('');
   if (rows.length > TOP) {
@@ -594,7 +653,8 @@ function drawTable(locks, total) {
     $('tblMoreText').textContent = `展开其余 ${rows.length - TOP} 个地址`;
     $('tbl2').innerHTML = head + rows.slice(TOP).map((l, i) => tr(l, i + TOP)).join('');
   } else $('tblMore').style.display = 'none';
-  $('tblNote').textContent = `按锁仓量排序 · 合约 activeLockCount ${S.activeLockCount}`;
+  const nIn = locks.filter((l) => l.createdAt > ELIG_CUT).length;
+  $('tblNote').textContent = `按锁仓量排序 · 合约 activeLockCount ${S.activeLockCount}` + (nIn ? ` · 灰色 ${nIn} 个：徽章到 12/31 不满 30 天，无本轮回购资格` : '');
 }
 
 // ---------- data flow ----------
@@ -621,9 +681,18 @@ async function loadPrice() {
   } catch {}
 }
 
+// 购入均价由 Pages 工作流增量扫链生成，30 分钟更新一次；页面每 10 分钟重读
+async function loadCosts() {
+  if (now() - costsAt < 600) return;
+  try {
+    const r = await fetch('./costs.json?t=' + Math.floor(Date.now() / 600000));
+    if (r.ok) { costs = await r.json(); costsAt = now(); }
+  } catch {}
+}
+
 async function refresh() {
   try {
-    const [cur] = await Promise.all([readChain(), loadPrice()]);
+    const [cur] = await Promise.all([readChain(), loadPrice(), loadCosts()]);
     S = cur; render();
     setLive('on', `链上实时 · ${bj(cur.generatedAt)} 更新`);
   } catch (e) {
@@ -644,7 +713,7 @@ function tick() { countdown($('cdAnn'), ANNOUNCE, '已到公告时间'); countdo
 tick();
 setInterval(tick, 1000);
 
-loadSnapshot().then(refresh);
+Promise.all([loadCosts(), loadSnapshot()]).then(refresh);
 setInterval(refresh, REFRESH);
 </script>
 </body>

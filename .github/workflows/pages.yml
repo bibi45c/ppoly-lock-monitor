@@ -31,6 +31,10 @@ jobs:
         run: node scripts/lock-snapshot.mjs _site/lock-monitor/snapshot.json
         continue-on-error: true
         timeout-minutes: 5
+      - name: pPOLY cost basis
+        run: node scripts/lock-costs.mjs _site/lock-monitor/costs.json
+        continue-on-error: true
+        timeout-minutes: 5
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
