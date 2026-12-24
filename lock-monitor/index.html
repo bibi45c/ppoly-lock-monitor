@@ -93,7 +93,7 @@
     .kv em { font-style: normal; font-weight: 400; color: var(--sub); margin: 0 6px; }
     .kv b .c2 { color: var(--acc-2); }
     .kv b .c1 { color: var(--acc); }
-    .kv.elig { padding-top: 14px; }
+    .kv.elig { grid-template-columns: 1fr 1fr; padding-top: 14px; }
     .kv.elig small { font-size: 12px; font-weight: 500; color: var(--sub); margin-left: 4px; }
     .gauge { position: relative; width: 180px; height: 180px; }
     .gauge svg { width: 100%; height: 100%; transform: rotate(-90deg); }
@@ -115,7 +115,7 @@
     .tl .now { color: var(--acc); font-weight: 600; }
     .tl .ev { color: var(--acc-2); font-weight: 600; }
     .tl .ends { position: absolute; top: 40px; font-size: 11.5px; color: var(--sub); }
-    .cd { display: grid; grid-template-columns: 3fr 2fr; gap: 10px; margin-bottom: 14px; }
+    .cd { display: grid; grid-template-columns: 4fr 3fr 3fr; gap: 10px; margin-bottom: 14px; }
     .cd > div { background: var(--chip); border: 1px solid var(--line); border-radius: 14px; padding: 12px 16px; min-width: 0; }
     .cd > .main { background: var(--acc-soft); border-color: color-mix(in srgb, var(--acc) 35%, transparent); }
     .cd span { display: block; color: var(--sub); font-size: 12.5px; }
@@ -213,8 +213,6 @@
       transform: rotate(45deg) translateY(-2px); transition: transform .2s; }
     .toggle.open::after { transform: rotate(-135deg) translateX(-2px); }
     .toggle:hover { color: var(--acc); }
-    /* 满 30 天锁仓少于当前锁仓量（截止后有加仓） */
-    .short { background: color-mix(in srgb, #f5b400 28%, transparent); border-radius: 6px; padding: 1px 6px; }
     .more .facts, .more .tblwrap { margin-top: 10px; }
 
     @media (max-width: 860px) {
@@ -285,6 +283,7 @@
     <div class="cd">
       <div class="main"><span>距 12/24 公布回购价格与额度</span><div class="cdv" id="cdAnn">—</div></div>
       <div><span>距 12/31 首轮回购</span><div class="cdv sm" id="cdR1">—</div></div>
+      <div><span title="徽章到 12/31 持有满 30 天（12/01 08:00 前获得）的地址，当前锁仓量合计">满 30 天已锁仓 pPOLY</span><div class="cdv sm" id="eHeld">—</div></div>
     </div>
     <div class="tl">
       <div class="rail"></div><div class="fill" id="tlFill"></div>
@@ -293,8 +292,7 @@
     </div>
     <div class="kv elig">
       <div><span title="徽章在 12/01 08:00（首轮回购前 30 天）之前获得">有资格地址</span><b><span id="eN">—</span><em>/</em><span id="eAll">—</span></b></div>
-      <div><span title="12/01 08:00 时已经锁着、到 12/31 满 30 天的 pPOLY；之后的加仓不算">满 30 天锁仓</span><b id="eHeld">—</b></div>
-      <div><span title="每个有资格地址取「钱包里未锁的 pPOLY」与「满 30 天锁仓量」中较小的一个，再加总">可卖给回购</span><b id="eSell">—</b></div>
+      <div><span title="每个有资格地址取「钱包里未锁的 pPOLY」与「锁仓量」中较小的一个，再加总">可卖给回购</span><b id="eSell">—</b></div>
     </div>
   </section>
 
@@ -472,12 +470,10 @@ const L = (l) => {
   // 最近一次动作：6 个月锁加仓会重置 lockStart；lastAccrualTime 在加仓时也会更新（IPO 锁靠它）；转 IPO 记 convertedAt
   o.lastAct = Math.max(o.createdAt, o.lockStart, o.lastAccrual, o.convertedAt);
   o.act = o.convertedAt && o.convertedAt === o.lastAct ? 'conv' : o.lastAct > o.createdAt ? 'add' : 'new';
-  // 回购资格：徽章（首次锁仓）要早于截止；满 30 天的量 = 当前锁仓 − 截止后的加仓（costs.inc，由工作流扫链累计）
+  // 回购资格（Paimon 锁仓页 FAQ）：到回购日持有徽章满 30 天；可卖上限为锁仓量，不要求每笔加仓都满 30 天
   const a = o.owner.toLowerCase();
   o.elig = o.createdAt <= ELIG_CUT;
-  o.inc = o.elig && costs && costs.inc ? Math.min(costs.inc[a] || 0, o.amount) : 0;
-  o.held = o.elig ? o.amount - o.inc : 0;
-  o.heldGuess = o.elig && !costs && o.lastAct > ELIG_CUT; // 均价数据没加载到，又在截止后动过，满 30 天量不确定
+  o.held = o.elig ? o.amount : 0;
   o.sell = Number.isFinite(o.wallet) ? Math.min(o.wallet, o.held) : NaN;
   return o;
 };
@@ -518,7 +514,7 @@ function render() {
   const held = el.reduce((s, l) => s + l.held, 0);
   const sell = el.reduce((s, l) => s + (Number.isFinite(l.sell) ? l.sell : 0), 0);
   $('eN').textContent = el.length; $('eAll').textContent = n;
-  $('eHeld').innerHTML = `${fmt0(held)}<small>${total ? (held / total * 100).toFixed(0) : 0}%</small>`;
+  $('eHeld').innerHTML = `${fmt0(held)}<small>占锁仓 ${total ? (held / total * 100).toFixed(0) : 0}%</small>`;
   $('eSell').innerHTML = `${fmt0(sell)}<small>pPOLY</small>`;
 
   drawChart(locks);
@@ -672,23 +668,18 @@ $('tblMore').onclick = () => { tblOpen = !tblOpen; syncFold(S.locks.length); if 
 function drawTable(locks, total) {
   const rows = locks.slice().sort((a, b) => b.amount - a.amount || a.createdAt - b.createdAt);
   const head = '<tr><th>#</th><th>地址</th><th>类型</th><th>数量</th><th>占比</th>'
-    + '<th title="12/01 08:00 时已锁着、到 12/31 满 30 天的 pPOLY；之后的加仓不算">满 30 天</th>'
-    + '<th title="地址钱包里未锁的 pPOLY">钱包余额</th><th title="钱包余额与满 30 天锁仓量取小：回购卖的是钱包里未锁的 pPOLY，上限为锁仓量">可卖给回购</th>'
+    + '<th title="地址钱包里未锁的 pPOLY">钱包余额</th><th title="钱包余额与锁仓量取小：回购卖的是钱包里未锁的 pPOLY，上限为锁仓量">可卖给回购</th>'
     + '<th title="认购按 $15.5，二级买入按实付稳定币；别的地址转入、LP 撤出不计入">购入均价</th><th>锁仓（北京）</th><th>到期</th></tr>';
   const tr = (l, i) => {
     const inelig = !l.elig;
     const when = inelig
       ? `<span class="tip-u" title="徽章 ${bj(l.createdAt)} 获得，到 12/31 首轮回购不足 30 天，无资格参与本轮回购">${bj(l.lockStart)}</span>`
       : bj(l.lockStart);
-    const held = inelig ? '—'
-      : l.inc > 0 ? `<span class="tip-u short" title="12/01 08:00 后加仓 ${fmt(l.inc)}，到 12/31 不满 30 天，不计入">${fmt(l.held)}</span>`
-      : l.heldGuess ? `<span class="tip-u weak" title="截止后有过加仓或转换，但加仓数据未加载，暂按当前锁仓量计">${fmt(l.held)}?</span>`
-      : fmt(l.held);
     const sell = inelig || !Number.isFinite(l.sell) ? '—'
-      : `<span class="tip-u${l.sell > 0 ? '' : ' weak'}" title="钱包余额 ${fmt(l.wallet)} 与满 30 天锁仓 ${fmt(l.held)} 取小">${fmt(l.sell)}</span>`;
+      : `<span class="tip-u${l.sell > 0 ? '' : ' weak'}" title="钱包余额 ${fmt(l.wallet)} 与锁仓量 ${fmt(l.held)} 取小">${fmt(l.sell)}</span>`;
     const cls = [inelig && 'inelig', i >= TOP && 'extra'].filter(Boolean).join(' ');
     return `<tr data-addr="${l.owner.toLowerCase()}"${grpAttr(l.owner)}${cls ? ` class="${cls}"` : ''}><td>${i + 1}</td><td>${addrLink(l.owner)}${grpTag(l.owner)}</td><td>${typeTag(l.type)}</td><td><b>${fmt(l.amount)}</b></td>
-    <td>${(l.amount / total * 100).toFixed(1)}%</td><td>${held}</td><td>${fmt(l.wallet)}</td><td>${sell}</td>${costCell(l.owner.toLowerCase())}
+    <td>${(l.amount / total * 100).toFixed(1)}%</td><td>${fmt(l.wallet)}</td><td>${sell}</td>${costCell(l.owner.toLowerCase())}
     <td>${when}</td><td>${l.type === 1 ? 'IPO 后' : bj(l.lockEnd, true).slice(0, 10)}</td></tr>`;
   };
   $('tbl').innerHTML = head + rows.map(tr).join('');
