@@ -93,8 +93,6 @@
     .kv em { font-style: normal; font-weight: 400; color: var(--sub); margin: 0 6px; }
     .kv b .c2 { color: var(--acc-2); }
     .kv b .c1 { color: var(--acc); }
-    .kv.elig { grid-template-columns: 1fr 1fr; padding-top: 14px; }
-    .kv.elig small { font-size: 12px; font-weight: 500; color: var(--sub); margin-left: 4px; }
     .gauge { position: relative; width: 180px; height: 180px; }
     .gauge svg { width: 100%; height: 100%; transform: rotate(-90deg); }
     .gauge .c { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
@@ -151,6 +149,7 @@
     .mini div { background: var(--chip); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; min-width: 0; }
     .mini span { display: block; color: var(--sub); font-size: 12px; }
     .mini b { font-size: 16px; }
+    .mini div:last-child:nth-child(odd) { grid-column: span 2; }
     .mini b .strong { display: inline; font-size: 18px; font-weight: 800; }
     .mini b .up { color: var(--acc-3); } .mini b .dn { color: #e5484d; }
     /* 价格卡片撑满与右侧「最近锁仓」等高：统计格平分剩余高度，说明贴底 */
@@ -291,10 +290,6 @@
       <div class="rail"></div><div class="fill" id="tlFill"></div>
       <div class="mk now" id="mkNow"><span></span></div><div class="mk ev" id="mkAnn"><span></span></div>
       <div class="ends" style="left:0">11/16 锁仓上线</div><div class="ends" style="right:0">12/31 首轮回购</div>
-    </div>
-    <div class="kv elig">
-      <div><span title="徽章在 12/01 08:00（首轮回购前 30 天）之前获得">有资格地址</span><b><span id="eN">—</span><em>/</em><span id="eAll">—</span></b></div>
-      <div><span title="每个有资格地址取「钱包里未锁的 pPOLY」与「锁仓量」中较小的一个，再加总">可卖给回购</span><b id="eSell">—</b></div>
     </div>
   </section>
 
@@ -476,7 +471,6 @@ const L = (l) => {
   const a = o.owner.toLowerCase();
   o.elig = o.createdAt <= ELIG_CUT;
   o.held = o.elig ? o.amount : 0;
-  o.sell = Number.isFinite(o.wallet) ? Math.min(o.wallet, o.held) : NaN;
   return o;
 };
 
@@ -513,10 +507,7 @@ function render() {
   // 回购资格汇总
   const el = locks.filter((l) => l.elig);
   const held = el.reduce((s, l) => s + l.held, 0);
-  const sell = el.reduce((s, l) => s + (Number.isFinite(l.sell) ? l.sell : 0), 0);
-  $('eN').textContent = el.length; $('eAll').textContent = n;
   $('eHeld').innerHTML = `${fmt0(held)}<small>占锁仓 ${total ? (held / total * 100).toFixed(0) : 0}%</small>`;
-  $('eSell').innerHTML = `${fmt0(sell)}<small>pPOLY</small>`;
 
   drawChart(locks);
   drawCols(amts);
@@ -615,7 +606,6 @@ function drawPrice(locks, total) {
     ['较发行价 $15.5', Number.isFinite(p) ? (() => { const r = (p / ISSUE - 1) * 100;
       return `<span class="${r >= 0 ? 'up' : 'dn'} strong">${r >= 0 ? '+' : ''}${r.toFixed(1)}%</span>`; })() : '—'],
     ['锁仓均价（锁仓时）', `$${fmt(entry, 2)}`],
-    ['可卖给回购 × $15.5', usd(locks.reduce((s, l) => s + (l.elig && Number.isFinite(l.sell) ? l.sell : 0), 0) * ISSUE)],
     ['24h 成交额', price && Number.isFinite(price.vol) ? usd(price.vol) : '—'],
   ].map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
 }
@@ -669,18 +659,16 @@ $('tblMore').onclick = () => { tblOpen = !tblOpen; syncFold(S.locks.length); if 
 function drawTable(locks, total) {
   const rows = locks.slice().sort((a, b) => b.amount - a.amount || a.createdAt - b.createdAt);
   const head = '<tr><th>#</th><th>地址</th><th>类型</th><th>数量</th><th>占比</th>'
-    + '<th title="地址钱包里未锁的 pPOLY">钱包余额</th><th title="钱包余额与锁仓量取小：回购卖的是钱包里未锁的 pPOLY，上限为锁仓量">可卖给回购</th>'
+    + '<th title="地址钱包里未锁的 pPOLY">钱包余额</th>'
     + '<th title="认购按 $15.5，二级买入按实付稳定币；别的地址转入、LP 撤出不计入">购入均价</th><th>锁仓（北京）</th><th>到期</th></tr>';
   const tr = (l, i) => {
     const inelig = !l.elig;
     const when = inelig
       ? `<span class="tip-u" title="徽章 ${bj(l.createdAt)} 获得，到 12/31 首轮回购不足 30 天，无资格参与本轮回购">${bj(l.lockStart)}</span>`
       : bj(l.lockStart);
-    const sell = inelig || !Number.isFinite(l.sell) ? '—'
-      : `<span class="tip-u${l.sell > 0 ? '' : ' weak'}" title="钱包余额 ${fmt(l.wallet)} 与锁仓量 ${fmt(l.held)} 取小">${fmt(l.sell)}</span>`;
     const cls = [inelig && 'inelig', i >= TOP && 'extra'].filter(Boolean).join(' ');
     return `<tr data-addr="${l.owner.toLowerCase()}"${grpAttr(l.owner)}${cls ? ` class="${cls}"` : ''}><td>${i + 1}</td><td>${addrLink(l.owner)}${grpTag(l.owner)}</td><td>${typeTag(l.type)}</td><td><b>${fmt(l.amount)}</b></td>
-    <td>${(l.amount / total * 100).toFixed(1)}%</td><td>${fmt(l.wallet)}</td><td>${sell}</td>${costCell(l.owner.toLowerCase())}
+    <td>${(l.amount / total * 100).toFixed(1)}%</td><td>${fmt(l.wallet)}</td>${costCell(l.owner.toLowerCase())}
     <td>${when}</td><td>${l.type === 1 ? 'IPO 后' : bj(l.lockEnd, true).slice(0, 10)}</td></tr>`;
   };
   $('tbl').innerHTML = head + rows.map(tr).join('');
