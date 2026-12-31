@@ -51,7 +51,7 @@ const CUT_BLOCK = 136706449; // 2026-12-01 00:00:00 UTC 之前的最后一个区
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const elapsed = () => performance.now() / 1000;
-async function rpc(body, { rpcs = RPCS, tries = 6 } = {}) {
+async function rpc(body, { rpcs = RPCS, tries = 6, checkBatch } = {}) {
   let err;
   for (let i = 0; i < tries; i++) {
     const left = HARD_S - elapsed();
@@ -64,6 +64,7 @@ async function rpc(body, { rpcs = RPCS, tries = 6 } = {}) {
         const out = new Array(body.length);
         for (const x of j) { if (x.error || !x.result) throw new Error(x.error ? x.error.message : 'null result'); out[x.id] = x.result; }
         if ([...out].some((x) => x === undefined)) throw new Error('missing results');
+        checkBatch?.(out);
         return out;
       }
       if (j.error) throw new Error(j.error.message);
@@ -80,7 +81,7 @@ const r4 = (x) => Math.round(x * 1e4) / 1e4;
 const hex = (x) => '0x' + x.toString(16);
 const pad = (a) => a.slice(2).padStart(64, '0');
 
-// 从区块 b 起读一批 pPOLY 转账日志，返回 [日志, 读到的区块]
+// 从区块 b 起读一批 pPOLY 转账和提前解锁日志，返回 [日志, 读到的区块]
 async function readLogs(b, end, head) {
   let err;
   for (let i = 0; i < 8; i++) {
@@ -88,7 +89,7 @@ async function readLogs(b, end, head) {
     const rs = [];
     for (let f = b; f <= end && rs.length < s.n; f += s.span) rs.push([f, Math.min(f + s.span - 1, end)]);
     try {
-      const out = await rpc(rs.map(([f, e], id) => req('eth_getLogs', [{ address: PPOLY, topics: [TRANSFER], fromBlock: hex(f), toBlock: hex(e) }], id)), { rpcs: [s.url], tries: 1 });
+      const out = await rpc(rs.map(([f, e], id) => req('eth_getLogs', [{ address: [PPOLY, STAKING], topics: [[TRANSFER, EARLY_UNLOCK]], fromBlock: hex(f), toBlock: hex(e) }], id)), { rpcs: [s.url], tries: 1 });
       return [out.flat(), rs[rs.length - 1][1]];
     } catch (e) { err = e; await sleep(1000 * i); }
   }
@@ -106,7 +107,6 @@ async function balances(as, blk) {
 }
 
 // 节点可能不报错却漏日志：已记录的、本段出现过的和 INFRA 里的每个地址，段内净转入都必须等于首尾余额差，对不上就报错、这一段作废。
-// 查不出的只剩「买卖双方都不在这些地址里」的转账：买家没有任何记录，页面均价显示「—」，不会算错
 async function verify(logs, known, from, to) {
   const net = new Map([...INFRA, ...known].map((a) => [a, 0n]));
   for (const l of logs) {
@@ -179,6 +179,15 @@ function classify(rc, a) {
   return d;
 }
 
+function receiptHasLogs(rc, hash, logs) {
+  if (!Array.isArray(rc.logs)) return false;
+  const indices = new Set(rc.logs.filter((l) => l.transactionHash?.toLowerCase() === hash).map((l) => Number(l.logIndex ?? NaN)));
+  return logs.every((l) => {
+    const index = Number(l.logIndex ?? NaN);
+    return Number.isSafeInteger(index) && indices.has(index);
+  });
+}
+
 // ::error 会显示在 Actions 运行页；退出码 1 由工作流的 check 任务报红
 function fail(msg, block) {
   console.log(`::error title=lock-costs::${msg} (costs.json stays at block ${block})`);
@@ -194,29 +203,44 @@ function write(j) {
 // 扫一段 from..to，返回并入这一段之后的新数据；任何一步出错都不影响已写出的进度
 async function scan(base, from, to, head) {
   const j = structuredClone(base), logs = [];
+  const known = new Set([...Object.keys(j.a), ...Object.keys(j.inc), ...j.unl.map((u) => u[1])].map((a) => a.toLowerCase()));
   for (let b = from; b <= to;) { const [ls, e] = await readLogs(b, to, head); logs.push(...ls); b = e + 1; }
-  await verify(logs, Object.keys(j.a), from, to);
-  const byTx = new Map();
+  const byTx = new Map(), transfers = [];
   for (const l of logs) {
+    const h = l.transactionHash.toLowerCase(), token = l.address.toLowerCase();
+    if (!byTx.has(h)) byTx.set(h, { logs: [], recipients: new Set(), needsReceipt: false });
+    const tx = byTx.get(h);
+    tx.logs.push(l);
+    if (token === STAKING && l.topics[0] === EARLY_UNLOCK) tx.needsReceipt = true;
+    if (token !== PPOLY || l.topics[0] !== TRANSFER) continue;
+    transfers.push(l);
     const f = addr(l.topics[1]), t = addr(l.topics[2]);
     if (t === STAKING && parseInt(l.blockNumber, 16) > CUT_BLOCK) j.inc[f] = r4((j.inc[f] || 0) + amt(l.data));
-    if (INFRA.has(t) && f !== STAKING) continue;
-    if (!byTx.has(l.transactionHash)) byTx.set(l.transactionHash, new Set());
-    if (!INFRA.has(t)) byTx.get(l.transactionHash).add(t);
+    if (!INFRA.has(t) || f === STAKING) tx.needsReceipt = true;
+    if (!INFRA.has(t)) tx.recipients.add(t);
   }
-  const txs = [...byTx.keys()], seenTok = new Set(j.unl.map((u) => u[5]));
+  await verify(transfers, known, from, to);
+  const txs = [...byTx.keys()].filter((h) => byTx.get(h).needsReceipt), seenTok = new Set(j.unl.map((u) => u[5]));
   for (let i = 0; i < txs.length; i += 40) {
-    const part = txs.slice(i, i + 40);
-    const rcs = await rpc(part.map((h, id) => req('eth_getTransactionReceipt', [h], id)));
-    for (const [k, h] of part.entries()) {
-      for (const a of byTx.get(h)) {
-        const d = classify(rcs[k], a);
+    const part = txs.slice(i, i + 40), receipts = new Map();
+    // 不完整的收据随批次换节点重取，保留已核对的收据。
+    await rpc(part.map((h, id) => req('eth_getTransactionReceipt', [h], id)), { checkBatch: (out) => {
+      for (const [k, h] of part.entries()) {
+        if (!receipts.has(h) && receiptHasLogs(out[k], h, byTx.get(h).logs)) receipts.set(h, out[k]);
+      }
+      const missing = part.find((h) => !receipts.has(h));
+      if (missing) throw new Error(`receipt incomplete: ${missing}`);
+    } });
+    for (const h of part) {
+      const rc = receipts.get(h);
+      for (const a of byTx.get(h).recipients) {
+        const d = classify(rc, a);
         if (!d.some((x) => x > 0)) continue;
         const g = j.a[a] || [0, 0, 0, 0];
         j.a[a] = g.map((x, n) => r4(x + d[n]));
       }
-      // 提前解锁必有 pPOLY 从锁仓合约转出，转出已对过账，所以从这些交易的收据里找事件不会漏
-      for (const l of rcs[k].logs) {
+      // 收据里补上扫链日志漏掉的提前解锁事件，按徽章去重。
+      for (const l of rc.logs) {
         if (l.address.toLowerCase() !== STAKING || l.topics[0] !== EARLY_UNLOCK || l.topics.length < 3) continue;
         const tok = Number(BigInt(l.topics[2]));
         if (seenTok.has(tok)) continue;
@@ -230,7 +254,7 @@ async function scan(base, from, to, head) {
   }
   j.block = to;
   j.t = await blockTime(to);
-  console.log(`costs: scanned ${from}..${to} (head ${head}), ${logs.length} transfers, ${txs.length} txs`);
+  console.log(`costs: scanned ${from}..${to} (head ${head}), ${transfers.length} transfers, ${txs.length} txs`);
   return j;
 }
 
