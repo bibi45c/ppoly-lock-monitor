@@ -143,6 +143,8 @@ figcaption{display:flex;flex-wrap:wrap;gap:2px 14px;align-items:center;font-size
 /* 11. 折叠和页脚 */
 details{margin-top:16px}summary{cursor:pointer;color:var(--ink2);font-size:var(--fs-m)}summary:hover{color:var(--ink-s)}
 .foot{font-size:var(--fs-s);color:var(--ink2);line-height:1.75}.foot ul{margin:4px 0 0;padding-left:18px}
+/* 浏览量脚标：放在 .foot 里最前面，靠右；配合 views.js */
+.views{float:right;display:inline-flex;align-items:center;gap:7px;margin-left:40px;white-space:nowrap;font-size:var(--fs-s);line-height:24px;color:var(--ink2)}.views b{font:var(--fw) var(--fs-s)/24px var(--mono);font-variant-numeric:tabular-nums;color:var(--ink-s)}.views svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 
 @media(max-width:980px){main{width:calc(100% - 40px)}.cards,.two,.two.even,.hero{grid-template-columns:minmax(0,1fr)}.hero{gap:20px}.tiles{grid-template-columns:1fr 1fr}}
 @media(max-width:640px){main{width:calc(100% - 24px)}:root{--pad:16px;--gap:12px;--r-l:18px;--fs-h1:26px;--fs-big:34px}header{flex-direction:column;align-items:flex-start}.meta{justify-items:start}.charts{grid-template-columns:1fr}.lane{grid-template-columns:minmax(0,1fr) auto;gap:0 12px;padding-top:10px}.lane figure{grid-area:2/1/3/3}.lane.axis{padding-top:4px}.cols{gap:5px}.ringrow{flex-direction:column}.ringrow>div{width:100%}.rank>div{grid-template-columns:minmax(0,1fr) auto}.rank>div>:nth-child(2){grid-area:2/1/3/3}}
@@ -331,7 +333,8 @@ const plot = (() => {
     const pick = (pts, t) => { if (!pts.length) return null; const q = pts[near(pts, t)], gap = pts.length > 1 ? (pts.at(-1)[0] - pts[0][0]) / (pts.length - 1) : DAY; return Math.abs(q[0] - t) <= gap * 1.5 ? q : null; };
     let at = -1;
     const read = (i, cx, cy) => {
-      at = i; const t = steps[i][0], X = x(t); let html = `<span class="dim">${iso(t).slice(5, 16).replace('T', ' ')}</span>`, dots = '';
+      at = i; const t = o.snap ? o.snap(steps[i][0]) : steps[i][0], X = x(t); // snap：读数取自另一套采样时，把时间换成那一笔的实际时间
+      let html = `<span class="dim">${iso(t).slice(5, 16).replace('T', ' ')}</span>`, dots = '';
       if (o.tip) html += o.tip(t).map(q => typeof q === 'string' ? `<div>${esc(q)}</div>` : row(...q)).join('');
       for (const q of hits) {
         for (const [f0, t0, name, c] of q.strips) if (!o.tip && t >= f0 && t <= t0) html += row(c || '--warn', name, '');
@@ -379,8 +382,8 @@ const plot = (() => {
   const kinds = { time, ring, fall, pair, dots }, live = new Map();
   const draw = el => { const q = live.get(el), w = el.clientWidth; if (w && w !== q.w) { q.w = w; if (el.matches(':hover')) hide(); try { kinds[q.o.type || 'time'](el, q.o); } catch (e) { console.error(e); } } }; // 一张图画不出来，不能连累页面其他部分
   const ro = new ResizeObserver(list => list.forEach(e => draw(e.target)));
-  /* 再调一次就是更新：plot('名字',{…新的参数}) */
-  return (name, o) => document.querySelectorAll(`[data-chart="${name}"]`).forEach(el => { live.set(el, { o, w: 0 }); draw(el); ro.observe(el); });
+  /* 再调一次就是更新：plot('名字',{…新的参数})；plot('名字', null) 清空，之后改窗口大小也不会再画回来 */
+  return (name, o) => document.querySelectorAll(`[data-chart="${name}"]`).forEach(el => { if (!o) { live.delete(el); ro.unobserve(el); el.replaceChildren(); hide(); return; } live.set(el, { o, w: 0 }); draw(el); ro.observe(el); });
 })();
 /* board-style charts end */
 </script>
@@ -461,6 +464,7 @@ const plot = (() => {
   </details></section>
 
 <footer class="foot">
+  <span class="views" data-views="/ppoly-lock-monitor/lock-monitor" hidden></span>
   <div data-en="Unofficial. Data is read directly from BSC contracts (&lt;code&gt;ownerOf&lt;/code&gt; for each badge NFT, then &lt;code&gt;getLock&lt;/code&gt; on the lock-up contract) and refreshed every minute; prices come from DexScreener. Not investment advice.">非官方看板，数据直接读 BSC 链上合约（徽章 NFT 逐个 <code>ownerOf</code> → 锁仓合约 <code>getLock</code>），每分钟刷新；价格来自 DexScreener。不构成投资建议。</div>
   <div id="footSnap"></div>
   <div class="addr"><span data-en="pPOLY token (BSC)">pPOLY 代币（BSC）</span>
@@ -883,5 +887,6 @@ async function loadLabels() {
 Promise.all([loadCosts(), loadLabels(), loadSnapshot()]).then(refresh);
 setInterval(refresh, REFRESH);
 </script>
+<script defer src="views.js"></script>
 </body>
 </html>
