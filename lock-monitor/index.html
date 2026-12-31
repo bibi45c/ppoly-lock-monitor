@@ -417,7 +417,8 @@ async function batch(calls) {
       if (!Array.isArray(j)) throw new Error('batch');
       const out = new Array(calls.length);
       for (const x of j) out[x.id] = x.error ? (/revert/i.test(x.error.message || '') ? null : undefined) : x.result;
-      if (out.some((x) => x === undefined)) throw new Error('rpc');
+      // 限流时节点可能只回一部分；空位会被 out.some 跳过，展开成普通数组再查
+      if ([...out].some((x) => x === undefined)) throw new Error('rpc');
       return out;
     } catch (e) { err = e; await new Promise((r) => setTimeout(r, 600 * (i + 1))); }
   }

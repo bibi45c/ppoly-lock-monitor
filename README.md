@@ -13,6 +13,7 @@ pPOLY 锁仓看板（非官方）：实时统计 Paimon pPOLY「Unicorn HODLer�
 | `lock-monitor/` | 看板页面（单个 `index.html`，无构建步骤） |
 | `scripts/lock-snapshot.mjs` | 锁仓快照：Pages 构建时运行，输出 `_site/lock-monitor/snapshot.json` |
 | `scripts/lock-costs.mjs` | 购入均价：Pages 构建时增量扫链，输出 `_site/lock-monitor/costs.json` |
+| `scripts/rate-limit.test.mjs` | 限流和漏日志的回归测试（假节点，不联网） |
 | `scripts/build.mjs` | 模板自带的站点构建脚本 |
 
 ## 数据来源
@@ -39,11 +40,18 @@ pPOLY 锁仓看板（非官方）：实时统计 Paimon pPOLY「Unicorn HODLer�
 - 二级买入：同一笔交易里该地址付出了稳定币（USDT / USDC / BUSD / FDUSD / USD1 / U），价格 = 付出稳定币 ÷ 净收到 pPOLY
 - 无法定价：别的地址转入、LP 撤出等，不计入均价，只在悬停提示里列出
 
-公共 RPC 不再提供老区块的 `eth_getLogs`（publicnode 只保留约一天），所以历史部分是 2026-12-17 用 BscScan 逐地址回填 47 个锁仓地址的种子 `lock-monitor/costs.json`（截至区块 139845239）。之后由工作流每次从线上 `costs.json` 的 `block` 接着扫 pPOLY Transfer 并读收据累加；断档超过 15 万个区块会跳过并记入 `gaps`。种子之后才首次锁仓、且更早就持有 pPOLY 的地址，更早的买入没有记录，需要再回填。
+历史部分是 2026-12-17 用 BscScan 逐地址回填 47 个锁仓地址得到的（截至区块 139845239），之后由 `scripts/lock-costs.mjs` 扫链累加；仓库里的种子 `lock-monitor/costs.json` 已于 2026-12-31 补到区块 142505328。工作流每次取线上和种子里 `block` 较大的一份，接着扫 pPOLY Transfer 并读收据累加：
+
+- 日志来源：最近约 1 万个区块（约 75 分钟）用 publicnode，它免 key 只能回查这么多（2026-12-31 实测）；更早的用 `56.rpc.thirdweb.com`（单次 1000 区块）和 `rpc.sentio.xyz/bsc`（单段 100 区块、一次 5 段）轮流读，都不用 key，但有限流
+- 对账：扫描区间内锁仓合约、池子 Vault 等 4 个合约的 pPOLY 净转入，必须等于首尾两个区块的余额差；不等说明节点漏了日志，这次的进度作废
+- 不跳过区块：读链失败或到时限（480 秒）就停在已对账的区块，下次接着扫。`gaps` 只用来记确定补不回来的区间，目前为空
+- 失败会报红：没扫到最新时脚本退出码为 1，站点照常发布，但工作流最后的 `check` 任务失败，GitHub 会发失败通知
+
+种子之后才首次锁仓、且更早就持有 pPOLY 的地址，更早的买入没有记录，需要再回填。
 
 回购资格按 Paimon 锁仓页 FAQ：到回购日持有徽章满 30 天即可参与，可卖上限为锁仓量，所以截止后的加仓也计入。`inc` 字段（12/01 08:00 北京、区块 136706449 之后各地址的加仓）仍由 `scripts/lock-costs.mjs` 累计，页面目前不使用。
 
-`unl` 字段为提前解锁记录 `[时间, 地址, 锁类型, 锁仓量, 罚没, 徽章 tokenId, 交易哈希, 锁仓时间]`：锁仓合约事件 topic 以 `0xd537899c` 开头，罚 5%，徽章随之销毁。种子里的 4 条（徽章 #18 #21 #22 #36）来自 BscScan，之后由工作流扫事件追加；锁仓时间取解锁前的线上 `snapshot.json`，取不到记 0。页面「提前解锁明细」卡片用它列出每次解锁（默认 5 条），现钱包余额实时读链。
+`unl` 字段为提前解锁记录 `[时间, 地址, 锁类型, 锁仓量, 罚没, 徽章 tokenId, 交易哈希, 锁仓时间]`：锁仓合约事件 topic 以 `0xd537899c` 开头，罚 5%，徽章随之销毁。种子里的 4 条（徽章 #18 #21 #22 #36）来自 BscScan，之后由工作流扫事件追加；锁仓时间取解锁前的线上 `snapshot.json`，取不到就向历史节点查解锁前一个区块的 `getLock`，还不行记 0。页面「提前解锁明细」卡片用它列出每次解锁（默认 5 条），现钱包余额实时读链。
 
 ## 关联地址
 
@@ -58,4 +66,5 @@ node scripts/build.mjs
 node scripts/lock-snapshot.mjs _site/lock-monitor/snapshot.json
 node scripts/lock-costs.mjs _site/lock-monitor/costs.json
 npx serve _site
+node --test scripts/rate-limit.test.mjs   # 限流回归测试
 ```
