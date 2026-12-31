@@ -11,8 +11,8 @@
 // 另记 unl：提前解锁记录 [时间, 地址, 锁类型, 锁仓量, 罚没, 徽章 tokenId, 交易哈希, 锁仓时间]，来自锁仓合约的提前解锁事件（罚 5%，徽章随之销毁）；
 // 种子里的 4 条是 12/17 从 BscScan 的已销毁徽章（#18 #21 #22 #36）及其 Break Lock / Create Lock 交易查到的。
 // 没扫到最新区块、对账不符或读链失败时退出码为 1：已核对的进度照样写出，工作流最后的检查步骤据此报红。
-// 用法：node scripts/lock-costs.mjs <输出路径>（COSTS_BUDGET_S 为扫日志的时限，默认 480 秒；本地补大段缺口时调大）
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+// 用法：node scripts/lock-costs.mjs <输出路径>（COSTS_BUDGET_S 为开始新一段的时限，默认 480 秒；本地补大段缺口时调大）
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 const OUT = process.argv[2] || '_site/lock-monitor/costs.json';
@@ -26,6 +26,7 @@ const STAKING = '0xde4da55b45c4634517111d3e4fd8f3a39c643bf9';
 const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 // 锁仓合约提前解锁事件 (owner, tokenId; lockType, amount, penalty, returned, …)，事件签名未公开，按 12/11 的解锁交易取 topic
 const EARLY_UNLOCK = '0xd537899c199f0331117bf0981cac4cc63538cb2d8ad54415955ca3a16fbff9af';
+const ZERO = '0x' + '0'.repeat(40);
 const GET_LOCK = '0x6b9db4e6', BALANCE_OF = '0x70a08231';
 // USDT, USDC, BUSD, FDUSD, USD1, U —— BSC 上均为 18 位小数
 const STABLES = new Set(['0x55d398326f99059ff775485246999027b3197955', '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d',
@@ -37,22 +38,26 @@ const INFRA = new Set([STAKING, CLAIM, '0x00000000000000000000000000000000000000
   '0xb2c8244fbeee2da006b5d9cf09908081f807c649', '0xc626fce3cf3781c56fe7d31f87250a8da3540a34', '0xa91250260525ac59a23a46bd657616eb5697c8d9',
   '0x87d7c289e6981cd0774024cb2fcb3656c5c36d21', '0xb300000b72deaeb607a12d5f54773d1c19c7028d', '0x46a15b0b27311cedf172ab29e4f4766fbe7f4364', '0x7b8a01b39d58278b5de7e48c8449c9f4f5170613']);
 // getLogs 来源（2026-12-31 实测）。publicnode 免 key 只能回查 1 万个区块（约 75 分钟），而 GitHub 定时任务常隔 3–8 小时才跑一次，
-// 更早的区块改用两个免 key、有完整历史的公共节点，轮流请求，一个限流就换另一个。span = 单段区块数上限，n = 一次请求批量几段
+// 更早的区块改用两个免 key、有完整历史的公共节点，前一个失败就换另一个。span = 单段区块数上限，n = 一次请求批量几段
 const RECENT = { url: RPCS[0], span: 5000, n: 1, back: 9000 };
-const ARCHIVE = [{ url: 'https://56.rpc.thirdweb.com', span: 1000, n: 1 }, { url: 'https://rpc.sentio.xyz/bsc', span: 100, n: 5 }];
+const ARCHIVE = [{ url: 'https://rpc.sentio.xyz/bsc', span: 100, n: 5 }, { url: 'https://56.rpc.thirdweb.com', span: 1000, n: 1 }];
 const HEAD_LAG = 20;         // 只扫到最新区块往前 20 个，避开重组和节点间高度差
-const BUDGET_S = Number(process.env.COSTS_BUDGET_S) || 480; // 扫日志的时限；没扫完的下次接着扫，要小于工作流里的 timeout-minutes
-// 对账地址：锁仓合约、池子 Vault 和两个 pPOLY 存量大的合约。扫描区间内的净转入必须等于首尾两个区块的余额差，否则说明日志有缺
-const CHECK = [STAKING, '0x238a358808379702088667322f80ac48bad5e6c4', '0xb2c8244fbeee2da006b5d9cf09908081f807c649', '0xc626fce3cf3781c56fe7d31f87250a8da3540a34'];
-const V = 1;
+const SEG = 5000;            // 每段区块数：一段读完、对账、写盘后才开始下一段
+const BUDGET_S = Number(process.env.COSTS_BUDGET_S) || 480; // 过了这个时间不再开始新的一段，没扫完的下次接着扫
+const HARD_S = BUDGET_S + 120; // 过了这个时间所有请求立即失败；要小于工作流里的 timeout-minutes
+const MULTICALL = '0xca11bde05977b3631167028862be2a173976ca11';
+const V = 2;                 // 2 = 连续扫描并对过账。线上 v1 是旧脚本写的，可能跳过区块，不能当基准
 const CUT_BLOCK = 136706449; // 2026-12-01 00:00:00 UTC 之前的最后一个区块
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const elapsed = () => performance.now() / 1000;
 async function rpc(body, { rpcs = RPCS, tries = 6 } = {}) {
   let err;
   for (let i = 0; i < tries; i++) {
+    const left = HARD_S - elapsed();
+    if (left <= 0) throw new Error(`hard limit ${HARD_S}s reached` + (err ? ': ' + err.message : ''));
     try {
-      const r = await fetch(rpcs[i % rpcs.length], { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(30000) });
+      const r = await fetch(rpcs[i % rpcs.length], { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(Math.ceil(Math.min(30, left) * 1000)) });
       const j = await r.json();
       if (Array.isArray(body)) {
         if (!Array.isArray(j)) throw new Error('batch: ' + JSON.stringify(j).slice(0, 120));
@@ -62,6 +67,7 @@ async function rpc(body, { rpcs = RPCS, tries = 6 } = {}) {
         return out;
       }
       if (j.error) throw new Error(j.error.message);
+      if (j.result == null) throw new Error(`HTTP ${r.status}: no result`); // 有的限流回应既没有 error 也没有 result
       return j.result;
     } catch (e) { err = e; await sleep(800 * (i + 1)); }
   }
@@ -74,39 +80,57 @@ const r4 = (x) => Math.round(x * 1e4) / 1e4;
 const hex = (x) => '0x' + x.toString(16);
 const pad = (a) => a.slice(2).padStart(64, '0');
 
-// 从区块 b 起读一批日志（pPOLY 转账 + 提前解锁事件），返回 [日志, 读到的区块]；k 是第几批，用来轮换来源
-async function readLogs(b, head, k) {
-  const arch = ARCHIVE.map((_, i) => ARCHIVE[(k + i) % ARCHIVE.length]);
+// 从区块 b 起读一批 pPOLY 转账日志，返回 [日志, 读到的区块]
+async function readLogs(b, end, head) {
   let err;
   for (let i = 0; i < 8; i++) {
-    const s = i === 0 && head - b <= RECENT.back ? RECENT : arch[i % arch.length];
+    const s = i === 0 && head - b <= RECENT.back ? RECENT : ARCHIVE[i % ARCHIVE.length];
     const rs = [];
-    for (let f = b; f <= head && rs.length < s.n; f += s.span) rs.push([f, Math.min(f + s.span - 1, head)]);
+    for (let f = b; f <= end && rs.length < s.n; f += s.span) rs.push([f, Math.min(f + s.span - 1, end)]);
     try {
-      const out = await rpc(rs.map(([f, e], id) => req('eth_getLogs', [{ address: [PPOLY, STAKING], topics: [[TRANSFER, EARLY_UNLOCK]], fromBlock: hex(f), toBlock: hex(e) }], id)), { rpcs: [s.url], tries: 1 });
+      const out = await rpc(rs.map(([f, e], id) => req('eth_getLogs', [{ address: PPOLY, topics: [TRANSFER], fromBlock: hex(f), toBlock: hex(e) }], id)), { rpcs: [s.url], tries: 1 });
       return [out.flat(), rs[rs.length - 1][1]];
     } catch (e) { err = e; await sleep(1000 * i); }
   }
   throw err;
 }
 
-// 节点可能不报错却漏日志：用首尾两个区块的余额核对，对不上就报错，不写进度
-async function verify(logs, from, to) {
-  const balances = async (blk) => (await rpc(CHECK.map((a, id) => req('eth_call', [{ to: PPOLY, data: BALANCE_OF + pad(a) }, hex(blk)], id)), { rpcs: ARCHIVE.map((s) => s.url) })).map(BigInt);
-  const before = await balances(from - 1), after = await balances(to);
-  CHECK.forEach((a, k) => {
-    let net = 0n;
-    for (const l of logs) {
-      if (l.address.toLowerCase() !== PPOLY) continue;
-      if (addr(l.topics[2]) === a) net += BigInt(l.data);
-      if (addr(l.topics[1]) === a) net -= BigInt(l.data);
-    }
-    if (before[k] + net !== after[k]) throw new Error(`logs incomplete: ${a} balance off by ${Number(after[k] - before[k] - net) / 1e18} pPOLY in ${from}..${to}`);
+// 用 Multicall3 一次读出多个地址在某个历史区块的 pPOLY 余额
+async function balances(as, blk) {
+  const w = (x) => x.toString(16).padStart(64, '0');
+  const data = '0x82ad56cb' + w(32) + w(as.length) + as.map((_, i) => w(as.length * 32 + i * 192)).join('')
+    + as.map((a) => pad(PPOLY) + w(0) + w(96) + w(36) + (BALANCE_OF.slice(2) + pad(a)).padEnd(128, '0')).join('');
+  const x = (await rpc(req('eth_call', [{ to: MULTICALL, data }, hex(blk)]), { rpcs: ARCHIVE.map((s) => s.url) })).slice(2).match(/.{64}/g) || [];
+  if (x.length !== 2 + as.length * 5) throw new Error('bad multicall result');
+  return as.map((_, i) => BigInt('0x' + x[2 + as.length + i * 4 + 3]));
+}
+
+// 节点可能不报错却漏日志：已记录的、本段出现过的和 INFRA 里的每个地址，段内净转入都必须等于首尾余额差，对不上就报错、这一段作废。
+// 查不出的只剩「买卖双方都不在这些地址里」的转账：买家没有任何记录，页面均价显示「—」，不会算错
+async function verify(logs, known, from, to) {
+  const net = new Map([...INFRA, ...known].map((a) => [a, 0n]));
+  for (const l of logs) {
+    const f = addr(l.topics[1]), t = addr(l.topics[2]), v = BigInt(l.data);
+    net.set(f, (net.get(f) || 0n) - v); net.set(t, (net.get(t) || 0n) + v);
+  }
+  net.delete(ZERO);
+  const as = [...net.keys()], before = await balances(as, from - 1), after = await balances(as, to);
+  as.forEach((a, k) => {
+    const off = after[k] - before[k] - net.get(a);
+    if (off !== 0n) throw new Error(`logs incomplete: ${a} balance off by ${Number(off) / 1e18} pPOLY in ${from}..${to}`);
   });
 }
 
+const blockTime = async (b) => parseInt((await rpc(req('eth_getBlockByNumber', [hex(b), false]))).timestamp, 16);
+
 // 解锁后 getLock 已清空：锁仓时间先按徽章 tokenId 从线上快照取，取不到再向历史节点查解锁前一个区块的 getLock，还不行记 0
-async function lockedAt(l, own, tok, snapLocks) {
+let snapLocks = null;
+async function lockedAt(l, own, tok) {
+  if (!snapLocks) {
+    snapLocks = [];
+    try { const r = await fetch(LIVE.replace('costs.json', 'snapshot.json') + '?t=' + Date.now(), { signal: AbortSignal.timeout(20000) }); if (r.ok) snapLocks = (await r.json()).locks || []; }
+    catch (e) { console.log('snapshot for unlock createdAt unavailable:', e.message); }
+  }
   const prev = snapLocks.find((x) => x[0] === tok);
   if (prev) return prev[5];
   try {
@@ -163,72 +187,64 @@ function fail(msg, block) {
 
 function write(j) {
   mkdirSync(dirname(OUT), { recursive: true });
-  writeFileSync(OUT, JSON.stringify(j));
-  console.log(`wrote ${OUT}: ${Object.keys(j.a).length} addrs @block ${j.block}${j.gaps && j.gaps.length ? ', gaps ' + JSON.stringify(j.gaps) : ''}`);
+  writeFileSync(OUT + '.tmp', JSON.stringify(j));
+  renameSync(OUT + '.tmp', OUT); // 中途被终止也不会留下半个文件
 }
 
-const base = await loadBase();
-try {
-  const head = parseInt(await rpc(req('eth_blockNumber', []), { rpcs: [RPCS[0]] }), 16) - HEAD_LAG;
-  const from = base.block + 1;
-  const j = { v: V, block: base.block, t: base.t, a: structuredClone(base.a), unl: (base.unl || []).slice(), inc: { ...(base.inc || {}) }, gaps: (base.gaps || []).slice() };
-  // 从基准往后连续扫，中途失败或到时限就停在已读到的区块，下次接着扫；不跳过任何区块
-  const all = [], t0 = Date.now();
-  let to = base.block, stop = '';
-  for (let k = 0; to < head; k++) {
-    if (Date.now() - t0 > BUDGET_S * 1000) { stop = `time budget ${BUDGET_S}s used up`; break; }
-    try { const [ls, e] = await readLogs(to + 1, head, k); all.push(...ls); to = e; }
-    catch (e) { if (to === base.block) throw e; stop = e.message; break; }
-  }
-  if (to > base.block) await verify(all, from, to);
-  const logs = all.filter((l) => l.address.toLowerCase() === PPOLY);
-  // 提前解锁事件
-  let snapLocks = [];
-  try { const r = await fetch(LIVE.replace('costs.json', 'snapshot.json') + '?t=' + Date.now(), { signal: AbortSignal.timeout(20000) }); if (r.ok) snapLocks = (await r.json()).locks || []; }
-  catch (e) { console.log('snapshot for unlock createdAt unavailable:', e.message); }
-  const seenTok = new Set(j.unl.map((u) => u[5]));
-  for (const l of all) {
-    if (l.topics[0] !== EARLY_UNLOCK || l.topics.length < 3) continue;
-    const tok = Number(BigInt(l.topics[2]));
-    if (seenTok.has(tok)) continue;
-    const w = l.data.slice(2).match(/.{64}/g).map((x) => BigInt('0x' + x));
-    const blk = await rpc(req('eth_getBlockByNumber', [l.blockNumber, false]));
-    const own = addr(l.topics[1]);
-    j.unl.push([parseInt(blk.timestamp, 16), own, Number(w[0]), r4(amt('0x' + w[1].toString(16))), r4(amt('0x' + w[2].toString(16))), tok,
-      l.transactionHash, await lockedAt(l, own, tok, snapLocks)]);
-    seenTok.add(tok);
-  }
+// 扫一段 from..to，返回并入这一段之后的新数据；任何一步出错都不影响已写出的进度
+async function scan(base, from, to, head) {
+  const j = structuredClone(base), logs = [];
+  for (let b = from; b <= to;) { const [ls, e] = await readLogs(b, to, head); logs.push(...ls); b = e + 1; }
+  await verify(logs, Object.keys(j.a), from, to);
   const byTx = new Map();
   for (const l of logs) {
-    const to = addr(l.topics[2]);
-    if (to === STAKING && parseInt(l.blockNumber, 16) > CUT_BLOCK) {
-      const f = addr(l.topics[1]);
-      j.inc[f] = r4((j.inc[f] || 0) + amt(l.data));
-    }
-    if (INFRA.has(to)) continue;
+    const f = addr(l.topics[1]), t = addr(l.topics[2]);
+    if (t === STAKING && parseInt(l.blockNumber, 16) > CUT_BLOCK) j.inc[f] = r4((j.inc[f] || 0) + amt(l.data));
+    if (INFRA.has(t) && f !== STAKING) continue;
     if (!byTx.has(l.transactionHash)) byTx.set(l.transactionHash, new Set());
-    byTx.get(l.transactionHash).add(to);
+    if (!INFRA.has(t)) byTx.get(l.transactionHash).add(t);
   }
-  const txs = [...byTx.keys()];
+  const txs = [...byTx.keys()], seenTok = new Set(j.unl.map((u) => u[5]));
   for (let i = 0; i < txs.length; i += 40) {
     const part = txs.slice(i, i + 40);
     const rcs = await rpc(part.map((h, id) => req('eth_getTransactionReceipt', [h], id)));
-    part.forEach((h, k) => {
+    for (const [k, h] of part.entries()) {
       for (const a of byTx.get(h)) {
         const d = classify(rcs[k], a);
         if (!d.some((x) => x > 0)) continue;
         const g = j.a[a] || [0, 0, 0, 0];
         j.a[a] = g.map((x, n) => r4(x + d[n]));
       }
-    });
+      // 提前解锁必有 pPOLY 从锁仓合约转出，转出已对过账，所以从这些交易的收据里找事件不会漏
+      for (const l of rcs[k].logs) {
+        if (l.address.toLowerCase() !== STAKING || l.topics[0] !== EARLY_UNLOCK || l.topics.length < 3) continue;
+        const tok = Number(BigInt(l.topics[2]));
+        if (seenTok.has(tok)) continue;
+        const w = l.data.slice(2).match(/.{64}/g).map((x) => BigInt('0x' + x));
+        const own = addr(l.topics[1]);
+        j.unl.push([await blockTime(parseInt(l.blockNumber, 16)), own, Number(w[0]), r4(amt('0x' + w[1].toString(16))), r4(amt('0x' + w[2].toString(16))), tok,
+          l.transactionHash, await lockedAt(l, own, tok)]);
+        seenTok.add(tok);
+      }
+    }
   }
   j.block = to;
-  j.t = parseInt((await rpc(req('eth_getBlockByNumber', [hex(to), false]))).timestamp, 16);
+  j.t = await blockTime(to);
   console.log(`costs: scanned ${from}..${to} (head ${head}), ${logs.length} transfers, ${txs.length} txs`);
-  write(j);
-  if (stop) fail(`stopped ${head - to} blocks short of head: ${stop}`, to);
-} catch (e) {
-  // 失败时原样写出基准，下次从同一区块接着扫
-  write(base);
-  fail(e.message, base.block);
+  return j;
 }
+
+const base = await loadBase();
+let cur = { v: V, block: base.block, t: base.t, a: base.a, unl: base.unl || [], inc: base.inc || {}, gaps: base.gaps || [] };
+write(cur); // 先写出基准：即使后面被工作流强行终止，发布的也不会退回仓库种子
+try {
+  const head = parseInt(await rpc(req('eth_blockNumber', []), { rpcs: [RPCS[0]] }), 16) - HEAD_LAG;
+  // 从基准往后连续扫，出错或到时限就停在上一段末尾，下次接着扫；不跳过任何区块
+  while (cur.block < head) {
+    if (elapsed() > BUDGET_S) throw new Error(`time budget ${BUDGET_S}s used up, ${head - cur.block} blocks left`);
+    cur = await scan(cur, cur.block + 1, Math.min(cur.block + SEG, head), head);
+    write(cur);
+  }
+  if (Date.now() / 1000 - cur.t > 1800) throw new Error('node head is more than 30 minutes old');
+} catch (e) { fail(e.message, cur.block); }
+console.log(`wrote ${OUT}: ${Object.keys(cur.a).length} addrs @block ${cur.block}${cur.gaps.length ? ', gaps ' + JSON.stringify(cur.gaps) : ''}`);
