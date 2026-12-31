@@ -13,7 +13,8 @@
     "0x510119f26d64106081561da8e4a89d3082f2aaed",
     "0x0c185cb5caf12b2357ba2d233afd3f2fecbfd697",
     "0x4a3442780807a8c20fcb3f343147a1986616792d"
-   ]
+   ],
+   "why_en": "Six addresses passing pPOLY between each other (10ba sent 50 each to 590a, bd72, 5101 and 0c18; those four then each sent 80 to 4a34)"
   },
   {
    "id": "B",
@@ -22,7 +23,8 @@
    "addrs": [
     "0xfa3ac357e488b5243901258080f05888c670cd0a",
     "0xfaadf6418ed39f7ebe020d071113384bc9535c83"
-   ]
+   ],
+   "why_en": "faad paid for the first gas of fa3a; the two exchanged pPOLY (faad→fa3a 1,000; fa3a→faad 450)"
   },
   {
    "id": "C",
@@ -31,7 +33,8 @@
    "addrs": [
     "0x970ea32f2da3e649afd9bb9061ac97d43ba2d1ef",
     "0xc2c469722a95e3a2ca0d6fe3bc3f20c7651f8007"
-   ]
+   ],
+   "why_en": "970e paid for the first gas of c2c4"
   },
   {
    "id": "D",
@@ -40,7 +43,8 @@
    "addrs": [
     "0x9af8beae27e8a4908f077adb98e237be1ff60958",
     "0x483019461dd709dba18f7ac57523e0ece1c732c7"
-   ]
+   ],
+   "why_en": "9af8 sent 2,000 pPOLY directly to 4830"
   },
   {
    "id": "O",
@@ -49,7 +53,8 @@
    "addrs": [
     "0x63967710409837d343df95e8425a26ad0c1ee25c",
     "0xd31bc6cfa5abf36acb12825de18afac0a2861547"
-   ]
+   ],
+   "why_en": "The USDT of 0x6396 came from 0xf3f8, the deployer of the Paimon contracts; it is the market-making address of the main pool. d31b paid for the first gas of 6396, and 6396 later sent 100 pPOLY to d31b"
   }
  ]
 }

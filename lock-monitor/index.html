@@ -1,369 +1,473 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>pPOLY 锁仓看板</title>
-  <script>
-    // 首帧前应用已保存的主题，避免闪烁
-    try { const t = localStorage.getItem('plock-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch {}
-  </script>
-  <style>
-    /* 与 anthropic-ipo-monitor 同一套配色：ivory / clay / slate，辅色 sky 与 olive */
-    :root {
-      --bg: #f0eee6; --ink: #141413; --sub: #6b6a63; --line: rgba(20,20,19,.08);
-      --acc: #d97757; --acc-2: #6a9bcc; --acc-3: #788c5d; --acc-soft: rgba(217,119,87,.14);
-      --track: rgba(20,20,19,.07); --chip: rgba(255,255,255,.45); --solid: #faf9f5;
-      --panel: rgba(255,255,255,.52); --glass-edge: rgba(255,255,255,.75); --glass-hi: rgba(255,255,255,.65);
-      --shadow: 0 10px 40px rgba(94,60,40,.10); --blob-a: rgba(217,119,87,.38); --blob-b: rgba(106,155,204,.30); --blob-c: rgba(120,140,93,.22);
-    }
-    @media (prefers-color-scheme: dark) {
-      :root:not([data-theme="light"]) {
-        --bg: #1f1e1d; --ink: #f0eee6; --sub: #a3a094; --line: rgba(240,238,230,.08);
-        --acc: #e08b6c; --acc-2: #82abd6; --acc-3: #98ad7c; --acc-soft: rgba(224,139,108,.16);
-        --track: rgba(240,238,230,.08); --chip: rgba(255,255,255,.04); --solid: #2b2a27;
-        --panel: rgba(48,46,43,.45); --glass-edge: rgba(255,255,255,.09); --glass-hi: rgba(255,255,255,.06);
-        --shadow: 0 10px 40px rgba(0,0,0,.35); --blob-a: rgba(217,119,87,.28); --blob-b: rgba(106,155,204,.16); --blob-c: rgba(120,140,93,.14);
-        color-scheme: dark;
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pPOLY 锁仓看板</title>
+<script>
+// 首帧前定好语言：?lang=en|zh 优先，其次上次选的，默认中文
+(() => { let v = new URLSearchParams(location.search).get('lang'); if (v !== 'en' && v !== 'zh') try { v = localStorage.getItem('plock-lang'); } catch { v = null; }
+  document.documentElement.lang = v === 'en' ? 'en' : 'zh-CN'; })();
+</script>
+<style>
+/* board-style start blog：共用样式，不要手改，用 board.py sync 更新 */
+/* blog 版：juiceless.cn 公开看板用。类名和变量名与 board.css 相同，所以同一段 HTML 两套都能用。
+   底色、玻璃、圆角取自 blog 线上样式（2026-12-30）；blog 换了颜色，改这里再同步。blog 只有深色，这里也只有深色。
+   英文和数字用 IBM Plex（裁过，改名 Board），中文用访客电脑里的黑体，都是用户 2026-12-31 选的 */
+@font-face{font-family:"Board Sans";src:url(fonts/board-sans-500.woff2) format("woff2");font-weight:500;font-display:swap}
+@font-face{font-family:"Board Sans";src:url(fonts/board-sans-700.woff2) format("woff2");font-weight:700;font-display:swap}
+@font-face{font-family:"Board Mono";src:url(fonts/board-mono-500.woff2) format("woff2");font-weight:500;font-display:swap}
+@font-face{font-family:"Board Mono";src:url(fonts/board-mono-700.woff2) format("woff2");font-weight:700;font-display:swap}
+/* 英文页（html lang="en"）：等宽只留给数字，单词用无衬线，不然整格的句子又宽又散；中文页的汉字本来就不等宽，不用管 */
+@font-face{font-family:"Board Num";src:url(fonts/board-mono-500.woff2) format("woff2");font-weight:500;font-display:swap;unicode-range:U+24-25,U+2B,U+30-39,U+D7,U+2212}
+@font-face{font-family:"Board Num";src:url(fonts/board-mono-700.woff2) format("woff2");font-weight:700;font-display:swap;unicode-range:U+24-25,U+2B,U+30-39,U+D7,U+2212}
+html:lang(en){--mono:"Board Num",var(--font)}
+:lang(en) :is(p,td,.sub,.notice,.foot){text-wrap-style:pretty}:lang(en) :is(h1,h2,th,.lab){text-wrap-style:balance}:lang(en) .val.words{font-size:19px;line-height:34px}.nb{white-space:nowrap}
+/* 英文标签有的一行有的两行：同一排的数字和小字各自对齐 */
+:lang(en) .tiles:not(:has(figure)){row-gap:0;margin-bottom:-16px}:lang(en) .tiles:not(:has(figure))>.tile{display:grid;grid-row:span 3;grid-template-rows:subgrid;padding-bottom:16px}
+
+/* 1. 变量：只在这里改。--page 和 --surface 是渐变、玻璃叠出来最亮处的实色，给对比度检查和不能透明的地方用 */
+:root{color-scheme:dark;
+--page:#142829;--surface:#1f2e30;--shade:#29383a;--track:#e2f1f31a;--line:#e2f1f317;--line-s:#e2f1f333;--grid:#e2f1f317;--ink:#c7d0d1;--ink-s:#e7edee;--ink2:#9eacae;
+--accent:#90cacb;--good:#5fd39a;--warn:#e8bd62;--crit:#f07f7c;
+--good-ink:#5fd39a;--warn-ink:#e8bd62;--crit-ink:#f58f8c;
+--good-bg:#1b3a30;--warn-bg:#393323;--crit-bg:#3b2a2c;
+--s1:#90cacb;--s2:#7f86e6;--s3:#dd9560;--s4:#cf6fa6;--s5:#5f9ede;--s6:#b0a14f;
+--glass:linear-gradient(160deg,#e2f1f312,#e2f1f306 60%),#080f1161;--edge:#e2f1f31c;--hi:inset 0 1px 0 #ffffff12;--blur:blur(18px) saturate(140%);--halo:#131d1f;
+--back:radial-gradient(circle at 18% 12%,#54aeb01f,#0000 34rem),radial-gradient(circle at 88% 32%,#6366f117,#0000 30rem),linear-gradient(135deg,#0b1517 0,#101719 48%,#111426 100%) #0c1213;
+--font:"Board Sans","PingFang SC","Hiragino Sans GB","Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;--mono:"Board Mono",ui-monospace,Consolas,"PingFang SC","Noto Sans SC","Microsoft YaHei",monospace;
+--fw:500;--fw-n:500;--fw-b:700;--fs-xs:13px;--fs-s:14px;--fs-m:15px;--fs:16px;--fs-h2:20px;--fs-h1:36px;--fs-val:24px;--fs-big:50px;
+--r-s:8px;--r:14px;--r-l:22px;--pad:24px;--gap:20px;--row:10px}
+
+/* 2. 页面和文字 */
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--back);background-attachment:fixed;color:var(--ink);font:var(--fw) var(--fs)/1.6 var(--font);-webkit-font-smoothing:antialiased}
+main{width:min(1184px,100% - 96px);margin:0 auto;padding:28px 0 48px}
+p{margin:0}h1{font-size:var(--fs-h1);line-height:1.3;font-weight:var(--fw-b);color:var(--ink-s);margin:0}h2{font-size:var(--fs-h2);line-height:1.4;font-weight:var(--fw-b);color:var(--ink-s);margin:0}h3{font-size:var(--fs);font-weight:var(--fw-b);color:var(--ink-s);margin:0 0 8px}
+a{color:inherit;text-decoration-color:var(--line-s);text-underline-offset:3px}a:hover{color:var(--ink-s)}[hidden]{display:none!important}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.dim{color:var(--ink2)}.small{font-size:var(--fs-s)}.num,table,.big,.val,.kv{font-variant-numeric:tabular-nums}.num{font-family:var(--mono)}.hex{font-family:"Board Mono",ui-monospace,Consolas,monospace}
+.g-good{color:var(--good-ink)}.g-warn{color:var(--warn-ink)}.g-crit{color:var(--crit-ink)}
+
+/* 3. 顶栏和页头 */
+.nav{display:flex;justify-content:space-between;gap:12px;margin-bottom:44px}.nav :is(a,button){font:inherit;padding:8px 18px;border-radius:999px;line-height:20px;color:var(--ink2);text-decoration:none}.nav button{cursor:pointer}.nav :is(a,button):hover{color:var(--ink-s)}.nav>div{display:flex;gap:8px}
+header{display:flex;justify-content:space-between;align-items:flex-end;gap:12px 40px;margin-bottom:28px}header .dim{margin-top:8px;max-width:64ch;line-height:1.75}
+.meta{display:grid;justify-items:end;gap:6px;white-space:nowrap}.state,.stamp{font:var(--fw) var(--fs-s)/20px var(--mono);color:var(--ink2)}
+.state::before{content:"";display:inline-block;width:6px;height:6px;margin-right:8px;border-radius:50%;vertical-align:middle;background:var(--line-s)}.state.on{color:var(--accent)}.state.on::before{background:var(--accent)}
+
+/* 4. 容器：页面上放 card（玻璃），card 里用细线分，确实要分块才用 box，不再往里套 */
+.card,.nav :is(a,button),.notice{background:var(--glass);border:1px solid var(--edge);box-shadow:var(--hi);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
+.card{border-radius:var(--r-l);padding:var(--pad);margin-bottom:var(--gap)}
+.cards,.two{display:grid;gap:var(--gap);margin-bottom:var(--gap)}.cards{grid-template-columns:repeat(3,minmax(0,1fr))}.two{grid-template-columns:minmax(0,1.65fr) minmax(0,1fr)}.two.even{grid-template-columns:repeat(2,minmax(0,1fr))}:is(.cards,.two)>.card{margin:0}
+.box{border:1px solid var(--line);border-radius:var(--r);padding:12px 16px;min-width:0}.box+.box{margin-top:10px}
+.head{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;margin-bottom:16px}.head>.side{margin-left:auto}.head>.side:not(.val){font-size:var(--fs-s);color:var(--ink2)}
+.dense{--pad:18px;--gap:14px;--r-l:18px;--fs-h2:16px;--fs-big:32px;--row:8px}
+
+/* 5. 数字：一张卡一个 big；一排小数字用 tiles，中间不画框 */
+.lab,.sub{font-size:var(--fs-s);line-height:20px;color:var(--ink2)}.sub{margin-top:4px}
+.big,.val{font-family:var(--mono);font-weight:var(--fw-n);color:var(--ink-s)}.big{font-size:var(--fs-big);line-height:1.12;letter-spacing:-.03em;margin:6px 0}.val{font-size:var(--fs-val);line-height:1.4;margin-top:4px}
+.big:is(.g-good,.g-warn,.g-crit),.val:is(.g-good,.g-warn,.g-crit){color:var(--c)}.g-good{--c:var(--good-ink)}.g-warn{--c:var(--warn-ink)}.g-crit{--c:var(--crit-ink)}
+.tiles{display:grid;grid-template-columns:repeat(var(--n,4),minmax(0,1fr));gap:16px}.tile{min-width:0}*+.tiles{margin-top:20px;padding-top:16px;border-top:1px solid var(--line)}.head+.tiles{margin-top:0;padding-top:0;border-top:0}
+.hero{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 72px;align-items:center}.hero>.tiles{grid-column:1/-1}
+.kv{display:flex;justify-content:space-between;gap:12px;padding:calc(var(--row) - 3px) 0;border-top:1px solid var(--line);font-size:var(--fs-m)}.head+.kv,.ringrow .kv:first-child{border-top:0}.kv>span:first-child{color:var(--ink2);white-space:nowrap}.kv>span:last-child{font-family:var(--mono);color:var(--c,var(--ink-s));text-align:right}
+
+/* 6. 状态标签和提醒条 */
+.pills{display:inline-flex;flex-wrap:wrap;gap:6px}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:1px 10px;border-radius:999px;font-size:var(--fs-s);white-space:nowrap;background:var(--shade);color:var(--ink)}
+.pill.good{background:var(--good-bg);color:var(--good-ink)}.pill.warn{background:var(--warn-bg);color:var(--warn-ink)}.pill.crit{background:var(--crit-bg);color:var(--crit-ink)}.pill.solid{background:var(--accent);color:var(--halo);font-weight:var(--fw-b)}
+.notice{border-radius:var(--r);padding:12px var(--pad);margin:0 0 var(--gap);color:var(--ink)}.notice b{margin-right:10px;font-weight:var(--fw-b);color:var(--warn-ink)}.notice.crit{border-color:var(--crit)}.notice.crit b{color:var(--crit-ink)}.notice:empty{display:none}
+details.notice{margin:0 0 var(--gap)}details.notice>summary{color:var(--ink);font-size:var(--fs)}details.notice>summary .pill{margin-left:10px}details.notice>:nth-child(2){margin-top:12px}
+.no{display:inline-grid;place-content:center;min-width:22px;height:22px;padding:0 5px;margin-right:8px;border-radius:99px;background:var(--shade);color:var(--ink);font:var(--fw) var(--fs-xs)/1 var(--mono)}
+.steps{list-style:none;margin:0;padding:0}.steps>li{display:grid;grid-template-columns:auto 176px minmax(0,1fr) auto;gap:4px 8px;align-items:baseline;padding:var(--row) 0;border-top:1px solid var(--line)}.steps>li:first-child{border-top:0;padding-top:0}.steps>li:last-child{padding-bottom:0}
+.steps time{font:var(--fw) var(--fs-s)/20px var(--mono);color:var(--ink2)}.steps b{font-weight:var(--fw-b);color:var(--ink-s)}.steps p{font-size:var(--fs-s);color:var(--ink2)}.steps .done b{color:var(--ink2);font-weight:var(--fw)}.steps .now .no{background:var(--accent);color:var(--halo)}.steps .now time{color:var(--accent)}
+
+/* 7. 表格和记录：数字右对齐，第一列左对齐 */
+table{border-collapse:collapse;width:100%}
+th,td{text-align:right;padding:var(--row) 0 var(--row) 16px;border-top:1px solid var(--line);white-space:nowrap}td{font:var(--fw) var(--fs-m)/1.5 var(--mono)}
+th{font-weight:var(--fw);font-size:var(--fs-s);color:var(--ink2);border-top:0;padding-top:0}
+th:first-child,td:first-child{text-align:left;padding-left:0}td:first-child{color:var(--ink-s)}td.text{font-family:var(--font)}tr:hover>td{background:var(--line)}tr.sum>td{color:var(--ink-s);font-weight:var(--fw-b)}
+td.wrap{font-family:var(--font);text-align:left;white-space:normal}td.wrap>:is(b,span:not(.no)){display:block}td.wrap>b{font-weight:var(--fw-b);color:var(--ink-s)}th.wrap{text-align:left}tr.hit>td{background:var(--shade);color:var(--ink-s)}tr.hit>td:first-child{box-shadow:-12px 0 var(--shade)}tr.hit>td:last-child{box-shadow:12px 0 var(--shade)}.scroll:has(tr.hit){margin:0 -12px;padding:0 12px}.hit .no{background:var(--line-s)}
+.scroll{overflow-x:auto}
+/* tall：写在 table 上，表格太长时在卡片里上下滚。要分 thead 和 tbody，--n 是列数（要自己定列宽就写 --cols），--h 是滚动区的高。
+   只有 tbody 在滚，表头在外面；滚动条放在卡片的留白里，不占表格的宽；底边变淡说明下面还有，滚到底就没有了。
+   横线两头淡出、高亮带圆角并伸出去一点，右边才不会和滚动条之间切出一道硬边 */
+.tall,.tall :is(thead,tbody,tr){display:grid;grid-column:1/-1;grid-template-columns:subgrid}.tall{grid-template-columns:var(--cols,minmax(0,1fr) repeat(calc(var(--n) - 1),auto))}.tall :is(th,td):not(:first-child){padding-left:32px}.tall td{align-content:center;border:0}
+.tall tr{position:relative}.tall tr::before{content:"";position:absolute;inset:0 -8px;z-index:-1;border-radius:10px}.tall tbody tr:hover::before{background:var(--line)}.tall tr.hit::before{background:var(--shade)}.tall tr>td{background:none!important;box-shadow:none!important}
+.tall tr+tr::after,.tall thead::after{content:"";position:absolute;inset:0 -8px auto;height:1px;background:linear-gradient(90deg,#0000,var(--line) 32px,var(--line) calc(100% - 64px),#0000)}.tall thead{position:relative}.tall thead::after{inset:auto -8px 0;background:linear-gradient(90deg,#0000,var(--line-s) 32px,var(--line-s) calc(100% - 64px),#0000)}
+.tall tbody{max-height:var(--h,360px);overflow:hidden auto;scrollbar-gutter:stable;margin:0 calc(6px - var(--pad)) 0 -12px;padding:0 calc(var(--pad) - 16px) 0 12px;-webkit-mask:var(--fade);mask:var(--fade);--fade:linear-gradient(#000 calc(100% - var(--more)),#0000),linear-gradient(#000 0 0) 100% 0/10px 100% no-repeat;animation:more linear;animation-timeline:scroll(self)}
+@property --more{syntax:"<length>";inherits:false;initial-value:0px}@keyframes more{0%,90%{--more:56px}to{--more:0px}}
+:is(.scroll,.tall tbody)::-webkit-scrollbar{width:10px;height:10px}:is(.scroll,.tall tbody)::-webkit-scrollbar-track{background:none}:is(.scroll,.tall tbody)::-webkit-scrollbar-button{display:none}
+.tall tbody{isolation:isolate}:is(.scroll,.tall tbody)::-webkit-scrollbar-thumb{border:3px solid #0000;border-radius:99px;background:var(--thumb,var(--line-s)) padding-box}:is(.scroll,.tall tbody)::-webkit-scrollbar-thumb:hover{background-color:var(--ink2)}:is(.scroll,.tall tbody)::-webkit-scrollbar-thumb:active{background-color:var(--accent)}
+@supports not selector(::-webkit-scrollbar){.scroll,.tall tbody{scrollbar-width:thin;scrollbar-color:var(--line-s) #0000}}
+.feed>div{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 16px;align-items:baseline;padding:var(--row) 0;border-top:1px solid var(--line);font-size:var(--fs-m)}.feed>div:first-child{border-top:0;padding-top:0}.feed time{font:var(--fw) var(--fs-s)/20px var(--mono);color:var(--ink2)}
+
+/* 8. 按钮、分段切换、输入框 */
+.btn{font:inherit;font-size:var(--fs-m);padding:5px 16px;border:1px solid var(--line-s);border-radius:999px;background:none;color:var(--ink);cursor:pointer}.btn:hover{border-color:var(--ink2);color:var(--ink-s)}
+.btn.main{background:var(--accent);border-color:var(--accent);color:var(--halo);font-weight:var(--fw-b)}.btn.danger{border-color:var(--crit);color:var(--crit-ink)}.btn:disabled,.field:disabled{opacity:.5;cursor:default}
+.seg{display:inline-flex;gap:2px;padding:3px;border:1px solid var(--edge);border-radius:999px}.seg>*{font:var(--fw) var(--fs-s)/1.6 var(--font);padding:2px 11px;border:0;border-radius:999px;background:none;color:var(--ink2);text-decoration:none;cursor:pointer}.seg>:hover{color:var(--ink-s)}
+.seg>:is(.on,[aria-pressed=true],[aria-current]){background:var(--shade);color:var(--ink-s)}
+a.btn{text-decoration:none}.addr{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;font-size:var(--fs-m)}.addr .num{overflow-wrap:anywhere}
+.pick{display:flex;flex-wrap:wrap;gap:8px}.pick label{display:inline-flex;align-items:center;gap:8px;padding:3px 13px;border:1px solid var(--line-s);border-radius:999px;font-size:var(--fs-s);color:var(--ink2);cursor:pointer}.pick label:hover,.pick label:has(:checked){color:var(--ink-s)}.pick label:has(:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+.pick input{appearance:none;width:11px;height:11px;margin:0;border:1px solid var(--k,var(--s1));border-radius:3px;outline:0;cursor:pointer}.pick input:checked{background:var(--k,var(--s1))}
+.field{font:var(--fw) var(--fs-m)/1.5 var(--mono);padding:4px 10px;border:1px solid var(--line-s);border-radius:var(--r-s);background:var(--halo);color:var(--ink-s)}
+
+/* 9. 进度条：i 是填充，s 是淡色的底层（总数、区间），u 是界线，data-l 是界线下面的字（加 up 写在上面），em 是现在的位置。split 是两部分占比，time 是时间进度，界线的字放上面 */
+.bar{position:relative;height:6px;border-radius:99px;background:var(--track);margin:10px 0 2px}
+.bar>i{position:absolute;left:0;top:0;bottom:0;border-radius:99px;background:var(--accent)}
+.bar>u{position:absolute;top:-4px;bottom:-4px;width:1px;background:var(--ink2);text-decoration:none}.bar>u::after{content:attr(data-l);position:absolute;top:18px;left:0;transform:translateX(-50%);font:var(--fw) var(--fs-xs)/16px var(--mono);color:var(--ink2);white-space:nowrap}
+.bar>em{position:absolute;top:50%;width:12px;height:12px;border-radius:50%;background:var(--ink-s);border:3px solid var(--halo);transform:translate(-50%,-50%)}
+.bar>s{position:absolute;left:0;top:0;bottom:0;border-radius:99px;background:var(--accent);opacity:.35}.bar>u.up::after{top:-22px}
+.bar.split{background:var(--s2)}.bar.split>i{border-radius:99px 0 0 99px}.bar.time{margin:42px 0 10px}.bar.time>u::after{top:-20px}
+.stack{display:flex;gap:2px;height:10px;margin:10px 0}.stack i{background:var(--k);border-radius:2px;min-width:2px}.stack i:first-child{border-radius:99px 2px 2px 99px}.stack i:last-child{border-radius:2px 99px 99px 2px}
+.track{display:flex;gap:3px;height:28px;margin:4px 0 8px}.track i{flex:1;border-radius:3px;background:var(--s1);opacity:.6}.track i:hover{opacity:1}.track i:is(.warn,.crit){opacity:1;background:var(--warn)}.track i.crit{background:var(--crit)}
+.track i.none{opacity:1;background:none;box-shadow:inset 0 0 0 1px var(--line-s)}.key i.sq{width:9px;height:9px}.key i.none{background:none;box-shadow:inset 0 0 0 1px var(--ink2)}
+.barwrap{padding-bottom:30px}.ends{display:flex;justify-content:space-between;gap:12px;font:var(--fw) var(--fs-s)/20px var(--mono);color:var(--ink2)}
+
+/* 10. 图表：画图代码在 blog-charts.js。线宽 1.6，单条线下面铺一层淡色，网格 --grid；柱子和第二条线用 --s2；悬停提示用 tip */
+.charts{display:grid;grid-template-columns:1fr 1fr;gap:20px 32px}
+figure{margin:0;min-width:0;position:relative}figure svg{display:block;width:100%;height:auto;overflow:visible}figure svg text{font:var(--fw) var(--fs-xs) var(--mono);fill:var(--ink2);paint-order:stroke;stroke:var(--halo);stroke-width:3px;stroke-linejoin:round}figure svg text:is(.mark,.end){fill:var(--ink-s)}
+figcaption{display:flex;flex-wrap:wrap;gap:2px 14px;align-items:center;font-size:var(--fs-m);margin-bottom:8px}figcaption .key+.key{margin:0}figcaption .seg{margin-left:auto}
+.key{display:inline-flex;align-items:center;gap:7px;color:var(--ink2);font-size:var(--fs-s)}.key+.key{margin-left:14px}.key i{width:10px;height:3px;border-radius:2px;background:var(--k,var(--s1))}
+.tip{position:fixed;pointer-events:none;background:var(--surface);border:1px solid var(--line-s);border-radius:var(--r-s);padding:7px 11px;font:var(--fw) var(--fs-s)/22px var(--mono);color:var(--ink-s);white-space:nowrap;z-index:9;display:none}.tip div{display:flex;justify-content:space-between;gap:18px}.tip b{font-weight:var(--fw)}.tip i{display:inline-block;width:8px;height:8px;margin-right:7px;border-radius:2px}
+.cols{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);grid-template-rows:100%;gap:12px;height:256px}.cols>div{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;font:var(--fw) var(--fs-xs)/18px var(--mono);color:var(--ink2)}.cols b{font-size:var(--fs);font-weight:var(--fw);color:var(--ink-s)}.cols i{width:100%;max-width:38px;margin:6px 0 8px;border-radius:5px 5px 0 0;background:var(--s1);opacity:.85}
+.lane{display:grid;grid-template-columns:170px minmax(0,1fr) 96px;gap:20px;align-items:center;border-top:1px solid var(--line)}.head+.lane{border-top:0}.lane b{display:block;font-weight:var(--fw-b);color:var(--ink-s)}.lane>:nth-child(3){text-align:right}.lane .val{margin:0;font-size:19px}.lane.axis{align-items:start;padding-top:6px}
+.tile figure{margin-top:8px}
+.ring{width:184px;flex:none}.ring .mid{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;pointer-events:none}.ring .val{margin:0;font-size:28px}.ringrow{display:flex;align-items:center;gap:20px 36px}.ringrow>div{flex:1;min-width:0}
+.rank>div{display:grid;grid-template-columns:var(--c1,150px) minmax(0,1fr) var(--c2,156px);gap:4px 20px;align-items:center;padding:var(--row) 0;border-top:1px solid var(--line);font-size:var(--fs-m)}.rank>div:first-child{border-top:0;padding-top:0}.rank>div:last-child{padding-bottom:0}
+.rank b{display:block;font-weight:var(--fw-b);color:var(--ink-s)}.rank>div>:last-child{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums;color:var(--ink-s)}.rank .bar{height:10px;margin:0;border-radius:4px}.rank .bar>:is(i,s){border-radius:4px}.rank .sum{font-weight:var(--fw-b);color:var(--ink-s)}.rank .sum>.g-good{color:var(--good-ink)}.rank .sum>.g-crit{color:var(--crit-ink)}
+.fall{position:relative;align-self:stretch;min-height:22px;background:linear-gradient(var(--line-s),var(--line-s)) var(--z,0) 0/1px 100% no-repeat}.fall>i{position:absolute;top:4px;bottom:4px;border-radius:3px;opacity:.85}.fall>i.thin{top:calc(50% - 1px);bottom:auto;height:2px;background:var(--line-s);opacity:1}.fall>u{position:absolute;top:calc(100% - 4px);height:calc(2*var(--row) + 9px);width:1px;background:var(--ink2);opacity:.6}.fall>em{position:absolute;top:50%;width:11px;height:11px;border-radius:50%;box-shadow:0 0 0 2px var(--halo);transform:translate(-50%,-50%)}
+.mini{display:inline-grid;grid-template-columns:72px minmax(46px,auto);gap:12px;align-items:center}.mini::before{content:"";height:6px;border-radius:99px;background:linear-gradient(90deg,var(--s1) var(--v),var(--track) 0)}td figure{width:96px;margin-left:auto}tr.off>td{color:var(--ink2)}
+.blank{display:grid;place-content:center;justify-items:center;gap:4px;min-height:180px;padding:16px;border:1px dashed var(--line-s);border-radius:var(--r);font-size:var(--fs-s);color:var(--ink2);text-align:center}.blank b{font-size:var(--fs);font-weight:var(--fw-b);color:var(--ink-s)}.blank.crit b{color:var(--crit-ink)}
+.blank.wait{border:0;background:linear-gradient(90deg,var(--track) 25%,var(--line-s) 50%,var(--track) 75%) 0/200% 100%;animation:wait 1.8s linear infinite}@keyframes wait{to{background-position:-200% 0}}@media(prefers-reduced-motion:reduce){.blank.wait{animation:none}}
+
+/* 11. 折叠和页脚 */
+details{margin-top:16px}summary{cursor:pointer;color:var(--ink2);font-size:var(--fs-m)}summary:hover{color:var(--ink-s)}
+.foot{font-size:var(--fs-s);color:var(--ink2);line-height:1.75}.foot ul{margin:4px 0 0;padding-left:18px}
+
+@media(max-width:980px){main{width:calc(100% - 40px)}.cards,.two,.two.even,.hero{grid-template-columns:minmax(0,1fr)}.hero{gap:20px}.tiles{grid-template-columns:1fr 1fr}}
+@media(max-width:640px){main{width:calc(100% - 24px)}:root{--pad:16px;--gap:12px;--r-l:18px;--fs-h1:26px;--fs-big:34px}header{flex-direction:column;align-items:flex-start}.meta{justify-items:start}.charts{grid-template-columns:1fr}.lane{grid-template-columns:minmax(0,1fr) auto;gap:0 12px;padding-top:10px}.lane figure{grid-area:2/1/3/3}.lane.axis{padding-top:4px}.cols{gap:5px}.ringrow{flex-direction:column}.ringrow>div{width:100%}.rank>div{grid-template-columns:minmax(0,1fr) auto}.rank>div>:nth-child(2){grid-area:2/1/3/3}}
+/* board-style end */
+
+/* 这个页面自己的部分 */
+.val small,.big small{font-size:var(--fs-s);letter-spacing:0;font-family:var(--font);color:var(--ink2);margin:0 6px 0 5px}.big small{font-size:18px}.val em{font-style:normal;color:var(--ink2);margin:0 8px}
+.hero{gap:0 40px;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.hero .usd{font-size:20px;color:var(--ink2)}.px{font-size:40px}
+/* 时间进度：两个标记靠近时字往两边让，placeMarks 写 --dx */
+.bar.time>u{--dx:0px}.bar.time>u>span{position:absolute;top:-22px;left:0;width:max-content;transform:translateX(calc(-50% + var(--dx,0px)));font-size:var(--fs-s);line-height:18px;color:var(--ink2)}.bar.time>u.now{background:none}.bar.time>u.now>span{color:var(--accent)}
+.pill i{width:8px;height:8px;border-radius:2px;background:var(--k,var(--s1))}
+.feed>div{grid-template-columns:auto minmax(0,1fr) auto;align-items:center;position:relative}.feed>div>span{display:inline-flex;align-items:center;gap:8px}.feed b,td b{font-weight:var(--fw-b);color:var(--ink-s)}.feed a,td a{text-decoration:none}.feed a:hover,td a:hover{text-decoration:underline}
+.feed>.hit::before{content:"";position:absolute;inset:0 -10px;z-index:-1;border-radius:10px;background:var(--shade)}.feed{isolation:isolate}.feed a{white-space:nowrap}@media(max-width:1150px){.feed>div{gap:2px 8px;font-size:13px}.feed time,.feed .pill{font-size:13px}.feed>div>span{gap:5px}.feed .pill{padding:1px 6px}#unlTbl :is(th,td):not(:first-child){padding-left:9px}}
+.tall :is(th,td):nth-child(-n+3){text-align:left}.tall td .pill{margin-left:8px}.tall td.text .pill{margin-left:0}.tall:not(.open) .extra{display:none}.tall:not(.open) tbody{max-height:none}.tall a.hex{font-size:var(--fs-m)}
+#tbl :is(th,td):nth-child(2){padding-left:14px}@media(max-width:1150px){.tall :is(th,td):not(:first-child){padding-left:14px}}
+.tip-u{text-decoration:underline dotted var(--ink2);text-underline-offset:4px;cursor:help}.weak{color:var(--ink2)}code{font-family:"Board Mono",ui-monospace,Consolas,monospace}.fold{margin-top:12px}
+.state.err{color:var(--crit-ink)}.state.err::before{background:var(--crit)}
+.facts p{margin-top:4px;font-size:var(--fs-m)}.addrs{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 16px;margin-top:6px;font-size:var(--fs-m)}.addrs .hex{overflow-wrap:anywhere}
+.foot .addr{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+</style>
+<script>
+/* board-style charts start：画图代码，不要手改，用 board.py sync 更新 */
+/* 画图代码，不依赖别的库。写 plot('名字',{…})，画到 <figure data-chart="名字"> 里；宽度变了、折叠打开了会自己重画。
+   时间一律用秒，按新加坡时间显示。颜色写变量名，例如 '--s1'。
+
+   type 不写 = 时间图。一张图可以叠这些：
+     series:[{name,color,pts:[[秒,值],…],step,sign}]   线。值写 null 就断开；step 阶梯线；sign 按正负分绿红（只给盈亏用）
+     bars:{name,pts,up,down}                            柱。up、down 是正负两边的颜色
+     stack:{names,colors,pts:[[秒,值1,值2,…],…]}        堆叠柱
+     candles:[[秒,开,高,低,收],…]                       K 线
+     gap:1              给前两条线中间的差上色，谁在上面用谁的颜色
+     refs:[[值,'名字','--warn'],…]                      横的虚线
+     marks:[[秒,'名字'],…]                              竖的事件线，字挤了会自动换行错开
+     bands:[[从,到,'名字','--s2'],…]                    底色时段，颜色可不写
+     strips:[[从,到,'名字','--warn'],…]                 贴着零线的短条，说明某一段在发生什么，名字在读数里
+     gems:[[秒,'名字','--ink2'],…]                      零线上的菱形，标结束或发生的那一刻
+     ticks:[秒,…]                                       图底下的短竖线，标很多次重复的事，比如每次资金费结算
+     fmt 数字写法   from/to 时间范围   h 画图区高度   zero:false 纵轴不从 0 开始   end:1 线尾写数值
+     tip:秒=>['一行字',['--s1','名字','值'],…]          读数要写的和线上的数不一样时用，自己给每一行
+     panels:[{…},{…}]   几层图共用一个时间轴，每层写上面这些，再加 name
+     empty:'一个都没选'  没有线可画时写什么，不写就是“还没有数据”
+     clean:1 不画横格线，只留零线和左边的刻度   plain:1 不写坐标（小图用）   axis:1 只写日期那一行
+   type:'ring'    {parts:[{name,v,color}],total,big,sub}   环形
+   type:'fall'    {rows:[['名字',值],…,['合计']]}           瀑布。不写值的那行是到这里为止的合计
+   type:'pair'    {rows:[['名字',前,后],…],names:['前','后']}   前后对比
+   type:'dots'    {pts:[[x,y,'名字'],…],x:{name,fmt,log},y:{…}}   散点 */
+const plot = (() => {
+  const TZ = 28800, DAY = 86400, HOUR = 3600;
+  const STEPS = [300, 900, 1800, HOUR, 2 * HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR, DAY, 2 * DAY, 3 * DAY, 5 * DAY, 7 * DAY, 14 * DAY, 30 * DAY, 60 * DAY, 90 * DAY, 180 * DAY, 365 * DAY];
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const iso = t => new Date((t + TZ) * 1e3).toISOString();
+  const plainNum = v => v.toLocaleString('en', Math.abs(v) < 1 ? { maximumSignificantDigits: 3 } : { maximumFractionDigits: 2 }).replace('-', '−');
+  const col = c => `var(${c})`;
+  const n1 = v => v.toFixed(1);
+  const textW = s => [...String(s)].reduce((w, c) => w + (c.charCodeAt(0) > 255 ? 13.5 : 7.9), 0);
+  const ok = v => v !== null && v !== undefined && Number.isFinite(v);
+  let uid = 0;
+
+  /* 提示框：整页共用一个，跟着鼠标，不会跑出窗口 */
+  let box;
+  const show = (html, cx, cy) => {
+    if (!box) { box = document.createElement('div'); box.className = 'tip'; document.body.append(box); addEventListener('scroll', hide, { passive: true, capture: true }); }
+    box.innerHTML = html; box.style.display = 'block';
+    const w = box.offsetWidth, h = box.offsetHeight;
+    box.style.left = Math.max(8, cx + 16 + w > innerWidth - 8 ? cx - w - 16 : cx + 16) + 'px';
+    box.style.top = Math.max(8, Math.min(cy - h / 2, innerHeight - h - 8)) + 'px';
+  };
+  const hide = () => { if (box) box.style.display = 'none'; };
+  const row = (c, name, v) => `<div><span><i style="background:${col(c)}"></i>${esc(name)}</span><b>${esc(v)}</b></div>`;
+  /* 任何带 data-tip 的东西，鼠标停上去就显示它的字，换行用 \n */
+  document.addEventListener('pointermove', e => {
+    const t = e.target.closest?.('[data-tip]');
+    if (t) show(esc(t.dataset.tip).replace(/\n/g, '<br>'), e.clientX, e.clientY);
+    else if (box && !e.target.closest?.('svg[data-time]')) hide();
+  });
+
+  /* 坐标刻度：取 1、2、5 的整倍数。不用 2.5，不然只写一位小数时 0.25 会写成 0.3 */
+  const nice = (lo, hi, n = 4) => {
+    const raw = (hi - lo) / n || 1, mag = 10 ** Math.floor(Math.log10(raw)), st = [1, 2, 5, 10].map(k => k * mag).find(s => s >= raw * .999);
+    const a = Math.floor(lo / st + 1e-9) * st, b = Math.ceil(hi / st - 1e-9) * st, out = [];
+    for (let i = 0; a + i * st <= b + st / 2; i++) { const v = a + i * st; out.push(Math.abs(v) < st / 1e6 ? 0 : +v.toPrecision(12)); }
+    return out;
+  };
+  const near = (pts, t) => {
+    let lo = 0, hi = pts.length - 1;
+    while (hi - lo > 1) { const m = lo + hi >> 1; if (pts[m][0] < t) lo = m; else hi = m; }
+    return Math.abs(pts[lo][0] - t) <= Math.abs(pts[hi][0] - t) ? lo : hi;
+  };
+  /* 柱子：靠 0 的一头是平的，另一头圆角 */
+  const barPath = (x, w, y0, y1) => {
+    const r = Math.min(3, w / 2, Math.abs(y1 - y0)), s = y1 < y0 ? 1 : -1;
+    return `M${n1(x)} ${n1(y0)}V${n1(y1 + s * r)}Q${n1(x)} ${n1(y1)} ${n1(x + r)} ${n1(y1)}H${n1(x + w - r)}Q${n1(x + w)} ${n1(y1)} ${n1(x + w)} ${n1(y1 + s * r)}V${n1(y0)}Z`;
+  };
+
+  function time(el, o) {
+    const W = Math.max(200, el.clientWidth), plain = o.plain, ps = o.panels || [o], many = ps.length > 1;
+    const lists = p => [...(p.series || []).map(s => s.pts), ...[p.bars?.pts, p.stack?.pts, p.candles].filter(Boolean)];
+    let a = o.from ?? Infinity, b = o.to ?? -Infinity;
+    if (!ok(a) || !ok(b)) for (const p of ps) for (const l of lists(p)) if (l.length) { if (o.from === undefined) a = Math.min(a, l[0][0]); if (o.to === undefined) b = Math.max(b, l.at(-1)[0]); }
+    if (a === b) { a -= HOUR; b += HOUR; }
+    if (!(b > a) || !o.axis && !ps.some(p => lists(p).some(l => l.some(q => ok(q[1]))))) { el.innerHTML = `<div class="blank"><b>${esc(o.empty || '还没有数据')}</b></div>`; return; }
+    const cut = l => l.filter(p => p[0] >= a && p[0] <= b);
+    const L = plain || o.axis ? 0 : o.left || 64, end = ps.some(p => p.end), R = plain || o.axis ? 0 : end ? 74 : 14;
+    const blocks = Math.max(0, ...ps.flatMap(p => [p.bars?.pts, p.stack?.pts, p.candles].filter(Boolean).map(l => cut(l).length)));
+    const slot = blocks ? (W - L - R) / blocks : 0, bw = Math.max(1.5, Math.min(34, slot * .62)), inset = blocks ? Math.min(slot, 40) / 2 : 0;
+    const x = t => L + inset + (t - a) / (b - a) * (W - L - R - 2 * inset);
+
+    const step = STEPS.find(s => (s >= DAY || b - a <= 4 * DAY) && (b - a) / s * (s < DAY ? 66 : 72) <= W - L - R) || STEPS.at(-1), ticks = [];
+    for (let t = Math.ceil((a + TZ) / Math.min(step, DAY)) * Math.min(step, DAY) - TZ; t <= b; t += step) ticks.push(t);
+    const tickText = (t, y) => { const X = x(t); return `<text x="${n1(X)}" y="${y}" text-anchor="${X < L + 20 ? 'start' : X > W - R - 20 ? 'end' : 'middle'}">${(t + TZ) % DAY ? iso(t).slice(11, 16) : iso(t).slice(5, 10)}</text>`; };
+    if (o.axis) { el.innerHTML = `<svg viewBox="0 0 ${W} 18" aria-hidden="true">${ticks.map(t => tickText(t, 13)).join('')}</svg>`; return; }
+
+    /* 事件的字：从上往下找第一行放得下的 */
+    const rows = [], caps = [], marks = (o.marks || []).filter(m => m[0] >= a && m[0] <= b).map(m => {
+      const X = x(m[0]), w = textW(m[1]), left = X + w + 8 > W, s = left ? X - w - 6 : X, e = left ? X : X + w + 12;
+      let r = rows.findIndex(list => list.every(q => e < q[0] || s > q[1])); if (r < 0) r = rows.push([]) - 1; rows[r].push([s, e]);
+      return { X, r, left, text: m[1] };
+    });
+    let yy = marks.length ? rows.length * 19 + 6 : plain ? 4 : 10, g = '', back = '', defs = '';
+    const top = yy, hits = [];
+    ps.forEach((p, k) => {
+      if (many) { yy += k ? 20 : 0; caps.push([yy - 2, yy + 17, L + textW(p.name || '') + 4]); g += `<text x="${L}" y="${yy + 11}" class="cap">${esc(p.name || '')}</text>`; yy += 23; }
+      const h = p.h || (many ? 120 : plain ? 46 : 222), f = p.fmt || o.fmt || plainNum, y0 = yy, id = 'p' + ++uid;
+      const S = (p.series || []).map(s => ({ ...s, pts: cut(s.pts) })).filter(s => s.pts.length), B = p.bars && { ...p.bars, pts: cut(p.bars.pts) }, K = p.stack && { ...p.stack, pts: cut(p.stack.pts) }, C = p.candles && cut(p.candles);
+      const vals = [...S.flatMap(s => s.pts.map(q => q[1])), ...(B ? B.pts.map(q => q[1]) : []), ...(K ? K.pts.map(q => q.slice(1).reduce((m, v) => m + (v || 0), 0)) : []), ...(C ? C.flatMap(q => [q[2], q[3]]) : []), ...(p.refs || []).map(r => r[0])].filter(ok);
+      const zero = p.zero ?? !C; let lo = Math.min(...(zero ? [0] : []), ...vals), hi = Math.max(...(zero ? [0] : []), ...vals); if (!ok(lo) || !ok(hi)) lo = 0, hi = 1; if (hi === lo) hi = lo + 1;
+      const tv = nice(lo, hi, h < 150 ? 3 : 4); if (!plain) { lo = tv[0]; hi = tv.at(-1); }
+      const y = v => y0 + (hi - v) / (hi - lo) * h, base = y(Math.min(hi, Math.max(lo, 0)));
+      const segs = s => s.pts.reduce((r, q) => { if (!ok(q[1])) r.push([]); else r.at(-1).push(q); return r; }, [[]]).filter(r => r.length);
+      const path = (s, seg) => seg.map((q, i) => i ? (s.step ? `H${n1(x(q[0]))}V${n1(y(q[1]))}` : `L${n1(x(q[0]))} ${n1(y(q[1]))}`) : `M${n1(x(q[0]))} ${n1(y(q[1]))}`).join('');
+      const area = (s, to) => segs(s).map(r => `${path(s, r)}V${n1(to)}H${n1(x(r[0][0]))}Z`).join('');
+
+      /* 写在图里的字：几个位置里挑离线、离别的字最远的 */
+      const busy = (p.refs || []).map(r => [L, W - R, y(r[0])]), lines = S.flatMap(s => segs(s).flatMap(r => r.map((q, i) => { const n = r[i + 1] || q; return [x(q[0]), x(n[0]), y(q[1]), y(s.step ? q[1] : n[1])]; })));
+      const place = (text, spots) => {
+        const w = textW(text), best = spots.map(([X, Y, anchor]) => {
+          const x0 = anchor === 'end' ? X - w : anchor === 'middle' ? X - w / 2 : X, x1 = x0 + w, mid = Y - 4; let d = Y < y0 + 10 || Y > y0 + h - 2 ? 2 : 99;
+          for (const [a0, a1, v0, v1] of lines) if (a1 >= x0 && a0 <= x1) d = Math.min(d, mid >= Math.min(v0, v1) && mid <= Math.max(v0, v1) ? 0 : Math.min(Math.abs(mid - v0), Math.abs(mid - v1)));
+          for (const [a0, a1, v] of busy) if (a1 >= x0 && a0 <= x1) d = Math.min(d, Math.abs(mid - v));
+          return { X, Y, anchor, x0, x1, mid, d: Math.min(d, 10) };
+        }).reduce((q, r) => r.d > q.d ? r : q);
+        busy.push([best.x0, best.x1, best.mid]);
+        return `<text x="${n1(best.X)}" y="${n1(best.Y)}" text-anchor="${best.anchor}">${esc(text)}</text>`;
+      };
+      let bandText = '';
+      const refText = [...(p.refs || [])].map(([v, name]) => { const Y = y(v); return place(name, [[L + 6, Y - 6, 'start'], [L + 6, Y + 16, 'start'], [W - R - 6, Y - 6, 'end'], [W - R - 6, Y + 16, 'end']]); }).join('');
+      for (const [f0, t0, name, c] of p.bands || []) { const X0 = Math.max(L, x(Math.max(a, f0))), X1 = Math.min(W - R, x(Math.min(b, t0))); if (X1 > X0) back += `<rect x="${n1(X0)}" width="${n1(X1 - X0)}" y="${y0}" height="${h}" fill="${col(c || '--ink2')}" opacity="${c ? .2 : .09}"/>`, bandText += name && X1 - X0 > textW(name) + 8 ? place(name, [y0 + h - 8, y0 + 17, y0 + h / 2].map(Y => [(X0 + X1) / 2, Y, 'middle'])) : ''; }
+      if (plain) { back += ticks.filter(t => !((t + TZ) % DAY)).map(t => `<line x1="${n1(x(t))}" x2="${n1(x(t))}" y1="0" y2="${y0 + h + 4}" stroke="var(--grid)"/>`).join(''); if (S[0] && zero) back += `<line x1="${n1(x(S[0].pts[0][0]))}" x2="${n1(x(S[0].pts.at(-1)[0]))}" y1="${n1(base)}" y2="${n1(base)}" stroke="var(--line-s)"/>`; }
+      else back += tv.map(v => `${p.clean && v ? '' : `<line x1="${L}" x2="${W - R}" y1="${n1(y(v))}" y2="${n1(y(v))}" stroke="var(--${v ? 'grid' : 'line-s'})"/>`}<text x="${L - 8}" y="${n1(y(v) + 4)}" text-anchor="end">${esc(f(v))}</text>`).join('');
+
+      let m = '';
+      if (B) m += B.pts.filter(q => q[1]).map(q => `<path d="${barPath(x(q[0]) - bw / 2, bw, base, y(q[1]))}" fill="${col(q[1] > 0 ? B.up || '--s2' : B.down || B.up || '--s2')}" opacity=".8"/>`).join('');
+      if (K) m += K.pts.map(q => { let s = 0; const last = q.findLastIndex((v, i) => i && v); return q.slice(1).map((v, i) => { if (!v) return ''; const from = y(s), to = y(s += v), X = x(q[0]) - bw / 2, hh = Math.max(.5, from - to - (i + 1 === last ? 0 : 1.5)); return i + 1 === last ? `<path d="${barPath(X, bw, from, from - hh)}" fill="${col(K.colors[i])}"/>` : `<rect x="${n1(X)}" width="${n1(bw)}" y="${n1(from - hh)}" height="${n1(hh)}" fill="${col(K.colors[i])}"/>`; }).join(''); }).join('');
+      if (C) m += C.map(([t, op, hh, ll, cl]) => { const X = x(t), c = col(cl >= op ? '--s1' : '--s2'), t1 = y(Math.max(op, cl)), t2 = y(Math.min(op, cl)); return `<line x1="${n1(X)}" x2="${n1(X)}" y1="${n1(y(hh))}" y2="${n1(y(ll))}" stroke="${c}"/><rect x="${n1(X - bw / 2)}" width="${n1(bw)}" y="${n1(t1)}" height="${n1(Math.max(1.5, t2 - t1))}" rx="1" fill="${c}"/>`; }).join('');
+      if (p.gap && S.length > 1) {
+        /* 两条线断在同样的地方就一段一段涂，不会把没数据的时段也涂上 */
+        const [A, Z] = S, sa = segs(A), sz = segs(Z), both = sa.length === sz.length ? sa.map((r, i) => [r, sz[i]]) : [[sa.flat(), sz.flat()]], over = (s, r) => `${path(s, r)}V${y0}H${n1(x(r[0][0]))}Z`;
+        const shape = both.map(([ra, rz]) => `${path(A, ra)}${[...rz].reverse().map((q, i) => i && Z.step ? `V${n1(y(q[1]))}H${n1(x(q[0]))}` : `L${n1(x(q[0]))} ${n1(y(q[1]))}`).join('')}Z`).join('');
+        defs += `<clipPath id="${id}a"><path d="${both.map(r => over(Z, r[1])).join('')}"/></clipPath><clipPath id="${id}b"><path d="${both.map(r => over(A, r[0])).join('')}"/></clipPath>`;
+        m += `<path d="${shape}" fill="${col(A.color)}" opacity=".2" clip-path="url(#${id}a)"/><path d="${shape}" fill="${col(Z.color)}" opacity=".26" clip-path="url(#${id}b)"/>`;
       }
-    }
-    :root[data-theme="dark"] {
-      --bg: #1f1e1d; --ink: #f0eee6; --sub: #a3a094; --line: rgba(240,238,230,.08);
-      --acc: #e08b6c; --acc-2: #82abd6; --acc-3: #98ad7c; --acc-soft: rgba(224,139,108,.16);
-      --track: rgba(240,238,230,.08); --chip: rgba(255,255,255,.04); --solid: #2b2a27;
-      --panel: rgba(48,46,43,.45); --glass-edge: rgba(255,255,255,.09); --glass-hi: rgba(255,255,255,.06);
-      --shadow: 0 10px 40px rgba(0,0,0,.35); --blob-a: rgba(217,119,87,.28); --blob-b: rgba(106,155,204,.16); --blob-c: rgba(120,140,93,.14);
-      color-scheme: dark;
-    }
-    :root[data-theme="light"] { color-scheme: light; }
-    * { box-sizing: border-box; }
-    body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
-      background:
-        radial-gradient(38vw 38vw at 8% 6%, var(--blob-a), transparent 70%),
-        radial-gradient(34vw 34vw at 92% 22%, var(--blob-b), transparent 70%),
-        radial-gradient(40vw 40vw at 70% 96%, var(--blob-c), transparent 70%),
-        radial-gradient(30vw 30vw at 18% 78%, var(--blob-a), transparent 70%); }
-    body { margin: 0; padding: 24px 16px 40px; background: var(--bg); color: var(--ink);
-      font: 14px/1.5 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-      font-variant-numeric: tabular-nums; }
-    main { max-width: 1080px; margin: 0 auto; display: grid; gap: 16px; }
-    a { color: inherit; }
-    .mono { font-family: ui-monospace, "SF Mono", Consolas, monospace; }
-    .top { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
-    h1 { margin: 10px 0 0; font-size: 22px; font-family: ui-serif, Georgia, "Songti SC", "STSong", serif; font-weight: 600; }
-    .corner { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
-    .links { display: flex; gap: 8px; flex-wrap: wrap; }
-    .chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 500;
-      text-decoration: none; color: var(--ink); background: var(--panel); border: 1px solid var(--glass-edge);
-      -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: inset 0 1px 0 var(--glass-hi); transition: color .15s, border-color .15s; }
-    .chip:hover { color: var(--acc); border-color: var(--acc); }
-    .chip svg { width: 14px; height: 14px; }
-    .chip.theme { padding: 5px 9px; cursor: pointer; font: inherit; font-size: 12.5px; }
-    .chip.theme .moon { display: none; }
-    .is-dark .chip.theme .sun { display: none; }
-    .is-dark .chip.theme .moon { display: block; }
-    @media (max-width: 520px) { .corner { align-items: flex-start; } }
-    .live { display: flex; align-items: center; gap: 8px; color: var(--sub); font-size: 12.5px; }
-    .live i { width: 8px; height: 8px; border-radius: 50%; background: var(--acc); }
-    .live.on i { animation: pulse 2s infinite; }
-    .live.err i { background: #ef4444; }
-    @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(217,119,87,.55); } 70% { box-shadow: 0 0 0 8px rgba(217,119,87,0); } 100% { box-shadow: 0 0 0 0 rgba(217,119,87,0); } }
-    .panel { position: relative; background: var(--panel); border: 1px solid var(--glass-edge); border-radius: 20px; padding: 20px; min-width: 0;
-      -webkit-backdrop-filter: blur(22px) saturate(160%); backdrop-filter: blur(22px) saturate(160%);
-      box-shadow: var(--shadow), inset 0 1px 0 var(--glass-hi); }
-    .ptitle { font-size: 13px; color: var(--sub); margin: 0 0 14px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 12px; }
-    .ptitle b { color: var(--ink); font-size: 15px; white-space: nowrap; }
+      if (S.some(s => s.sign)) defs += `<clipPath id="${id}u"><rect x="0" y="${y0 - 3}" width="${W}" height="${n1(Math.max(0, base - y0 + 3))}"/></clipPath><clipPath id="${id}d"><rect x="0" y="${n1(base)}" width="${W}" height="${n1(Math.max(0, y0 + h - base + 3))}"/></clipPath>`;
+      if (S.length === 1 && !S[0].sign && zero && !p.bands?.some(q => q[3])) m += `<path d="${area(S[0], base)}" fill="${col(S[0].color)}" opacity=".13"/>`;
+      m += (p.refs || []).map(([v, , c]) => `<line x1="${L}" x2="${W - R}" y1="${n1(y(v))}" y2="${n1(y(v))}" stroke="${col(c || '--warn')}" stroke-dasharray="5 4"/>`).join('');
+      m += [...S].reverse().map(s => { const d = segs(s).map(r => path(s, r)).join(''), ln = (c, extra = '') => `<path d="${d}" fill="none" stroke="${col(c)}" stroke-width="1.6" stroke-linejoin="round"${extra}/>`; return s.sign ? [['--good', 'u'], ['--crit', 'd']].map(([c, q]) => `<g clip-path="url(#${id}${q})"><path d="${area(s, base)}" fill="${col(c)}" opacity=".15"/>${ln(c)}</g>`).join('') : ln(s.color); }).join('');
+      const tails = S.map(s => ({ s, q: s.pts.findLast(q => ok(q[1])) })).filter(q => q.q).map(({ s, q }) => ({ X: x(q[0]), Y: y(q[1]), v: q[1], c: s.sign ? (q[1] < 0 ? '--crit' : '--good') : s.color })).sort((q, r) => q.Y - r.Y);
+      m += tails.filter(q => !p.gems?.some(z => Math.abs(x(z[0]) - q.X) < 14)).map(q => `<circle cx="${n1(q.X)}" cy="${n1(q.Y)}" r="3.5" fill="${col(q.c)}"/>`).join('');
+      const inside = t => t >= a && t <= b;
+      m = (p.strips || []).filter(q => q[1] > a && q[0] < b).map(([f0, t0, , c]) => { const X0 = x(Math.max(a, f0)); return `<rect x="${n1(X0)}" width="${n1(Math.max(2, x(Math.min(b, t0)) - X0))}" y="${n1(base - 4)}" height="8" rx="3" fill="${col(c || '--warn')}" opacity=".45"/>`; }).join('') + m;
+      m += (p.gems || []).filter(q => inside(q[0])).map(([t, name, c]) => { const X = x(t), left = X + textW(name) + 14 > W; return `<path d="M${n1(X)} ${n1(base - 6)}l6 6l-6 6l-6 -6Z" fill="${col(c || '--ink2')}" stroke="var(--halo)" stroke-width="1.5"/><text x="${n1(X + (left ? -11 : 11))}" y="${n1(base + 4.5)}" text-anchor="${left ? 'end' : 'start'}" class="mark">${esc(name)}</text>`; }).join('');
+      m += (p.ticks || []).filter(inside).map(t => `<line x1="${n1(x(t))}" x2="${n1(x(t))}" y1="${y0 + h}" y2="${y0 + h + 5}" stroke="var(--ink2)"/>`).join('');
+      if (p.end) { let prev = -99; m += tails.map(q => { prev = Math.max(q.Y + 4, prev + 16); return `<text x="${n1(q.X + 9)}" y="${n1(prev)}" class="end">${esc(f(q.v))}</text>`; }).join(''); }
+      g += m + refText + bandText;
+      hits.push({ S, B, K, C, f, y, strips: p.strips || [] }); yy += h;
+    });
+    const bottom = yy, H = bottom + (plain ? 6 : 27);
+    if (!plain) g += ticks.map(t => tickText(t, H - 4)).join('');
+    /* 事件线碰到每层的标题就断开，不从字上穿过去 */
+    const mline = m => { let d = `M${n1(m.X)} ${m.r * 19 + 4}`; for (const [y0, y1, x1] of caps) if (m.X < x1) d += `V${Math.max(y0, m.r * 19 + 4)}M${n1(m.X)} ${y1}`; return d + 'V' + bottom; };
+    g += marks.map(m => `<path d="${mline(m)}" fill="none" stroke="var(--ink2)" stroke-dasharray="3 3" opacity=".75"/><text x="${n1(m.X + (m.left ? -6 : 6))}" y="${m.r * 19 + 15}" text-anchor="${m.left ? 'end' : 'start'}" class="mark">${esc(m.text)}</text>`).join('');
+    el.innerHTML = `<svg data-time viewBox="0 0 ${W} ${H}" role="img" tabindex="0" aria-label="${esc(o.name || '')}"><defs>${defs}</defs>${back}${g}<g class="cur" visibility="hidden"><line y1="${top}" y2="${bottom}" stroke="var(--ink2)"/><g></g></g></svg>`;
 
-    /* hero */
-    /* 左列（数字 + 三项指标）与右列（圆环 + 图例）等高：左列上下撑开，指标行贴底与图例对齐 */
-    .hero { display: grid; grid-template-columns: 1fr auto; gap: 32px; align-items: stretch; }
-    .hero > div:first-child { display: flex; flex-direction: column; min-width: 0; }
-    .hero > div:last-child { display: flex; flex-direction: column; align-items: center; justify-content: center; }
-    .big-label { color: var(--sub); font-size: 13px; margin-top: 4px; }
-    .big { font-size: 56px; font-weight: 800; line-height: 1.05; letter-spacing: -1px; margin: 8px 0 0; }
-    .big small { font-size: 18px; font-weight: 600; color: var(--sub); margin-left: 6px; letter-spacing: 0; }
-    .bigusd { display: inline-block; font-size: 24px; font-weight: 700; letter-spacing: 0; color: var(--sub); margin-left: 14px; white-space: nowrap; }
-    .kv { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: auto; padding-top: 20px; }
-    .kv > div { border-top: 1px dashed var(--line); }
-    .kv div { padding: 12px 12px 0 0; min-width: 0; }
-    .kv div + div { padding-left: 14px; border-left: 1px dashed var(--line); }
-    .kv span { display: block; color: var(--sub); font-size: 12px; }
-    .kv b { font-size: 20px; font-weight: 700; }
-    .kv b span { display: inline; font-size: inherit; color: inherit; }
-    .kv em { font-style: normal; font-weight: 400; color: var(--sub); margin: 0 6px; }
-    .kv b .c2 { color: var(--acc-2); }
-    .kv b .c1 { color: var(--acc); }
-    .gauge { position: relative; width: 180px; height: 180px; }
-    .gauge svg { width: 100%; height: 100%; transform: rotate(-90deg); }
-    .gauge .c { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
-    .gauge .c b { font-size: 26px; font-weight: 800; }
-    .gauge .c span { color: var(--sub); font-size: 12px; }
-    .glegend { display: flex; justify-content: center; gap: 14px; font-size: 12px; color: var(--sub); margin-top: 12px; }
-    .glegend { flex-wrap: wrap; row-gap: 4px; }
-    .glegend > span { white-space: nowrap; }
-    .glegend em { font-style: normal; }
-    .glegend i, .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+    /* 读数：竖线停在最近的一个时间点，几层图一起读 */
+    const svg = el.firstChild, cur = svg.querySelector('.cur'), steps = hits.flatMap(q => [...q.S.map(s => s.pts), q.B?.pts, q.K?.pts, q.C].filter(Boolean)).sort((p, q) => q.length - p.length)[0] || [];
+    if (!steps.length) return;
+    const pick = (pts, t) => { if (!pts.length) return null; const q = pts[near(pts, t)], gap = pts.length > 1 ? (pts.at(-1)[0] - pts[0][0]) / (pts.length - 1) : DAY; return Math.abs(q[0] - t) <= gap * 1.5 ? q : null; };
+    let at = -1;
+    const read = (i, cx, cy) => {
+      at = i; const t = steps[i][0], X = x(t); let html = `<span class="dim">${iso(t).slice(5, 16).replace('T', ' ')}</span>`, dots = '';
+      if (o.tip) html += o.tip(t).map(q => typeof q === 'string' ? `<div>${esc(q)}</div>` : row(...q)).join('');
+      for (const q of hits) {
+        for (const [f0, t0, name, c] of q.strips) if (!o.tip && t >= f0 && t <= t0) html += row(c || '--warn', name, '');
+        for (const s of q.S) { const v = pick(s.pts, t), has = v && ok(v[1]), c = s.sign && has ? (v[1] < 0 ? '--crit' : '--good') : s.color; if (!o.tip) html += row(c, s.name, has ? q.f(v[1]) : '—'); if (has) dots += `<circle cx="${n1(x(v[0]))}" cy="${n1(q.y(v[1]))}" r="4" fill="${col(c)}" stroke="var(--halo)" stroke-width="2"/>`; }
+        if (q.B && !o.tip) { const v = pick(q.B.pts, t); html += row(v && v[1] < 0 ? q.B.down || q.B.up || '--s2' : q.B.up || '--s2', q.B.name, v && ok(v[1]) ? q.f(v[1]) : '—'); }
+        if (q.K && !o.tip) { const v = pick(q.K.pts, t); q.K.names.forEach((name, j) => { html += row(q.K.colors[j], name, v && ok(v[j + 1]) ? q.f(v[j + 1]) : '—'); }); if (v) html += row('--line-s', '合计', q.f(v.slice(1).reduce((m, z) => m + (z || 0), 0))); }
+        if (q.C && !o.tip) { const v = pick(q.C, t); if (v) ['开', '高', '低', '收'].forEach((name, j) => { html += row(v[4] >= v[1] ? '--s1' : '--s2', name, q.f(v[j + 1])); }); }
+      }
+      cur.setAttribute('visibility', 'visible'); cur.firstChild.setAttribute('x1', X); cur.firstChild.setAttribute('x2', X); cur.lastChild.innerHTML = dots;
+      const r = svg.getBoundingClientRect(); show(html, cx ?? r.left + X / W * r.width, cy ?? r.top + r.height / 2);
+    };
+    const off = () => { cur.setAttribute('visibility', 'hidden'); hide(); };
+    svg.onpointermove = e => { const r = svg.getBoundingClientRect(), t = a + ((e.clientX - r.left) / r.width * W - L - inset) / (W - L - R - 2 * inset) * (b - a); const i = near(steps, t); read(i, r.left + x(steps[i][0]) / W * r.width, e.clientY); };
+    svg.onpointerleave = off; svg.onblur = off;
+    svg.onkeydown = e => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d) { e.preventDefault(); read(Math.max(0, Math.min(steps.length - 1, at < 0 ? steps.length - 1 : at + d))); } };
+  }
 
-    /* timeline */
-    .tl { position: relative; height: 62px; margin: 6px 4px 0; }
-    .tl .rail { position: absolute; left: 0; right: 0; top: 24px; height: 8px; border-radius: 4px; background: var(--track); }
-    .tl .fill { position: absolute; left: 0; top: 24px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, color-mix(in srgb, var(--acc) 55%, transparent), var(--acc)); width: 0; }
-    .tl .mk { position: absolute; top: 0; width: 0; font-size: 11.5px; white-space: nowrap; }
-    /* 刻度停在真实位置，文字可左右挪开（placeMarks 设置 --dx） */
-    .tl .mk span { display: block; width: max-content; transform: translateX(calc(-50% + var(--dx, 0px))); }
-    .tl .mk::after { content: ""; display: block; width: 2px; height: 14px; margin: 2px 0 0 -1px; background: currentColor; }
-    .tl .now { color: var(--acc); font-weight: 600; }
-    .tl .ev { color: var(--acc-2); font-weight: 600; }
-    .tl .ends { position: absolute; top: 40px; font-size: 11.5px; color: var(--sub); }
-    .cd { display: grid; grid-template-columns: 4fr 3fr 3fr; gap: 10px; margin-bottom: 14px; }
-    .cd > div { background: var(--chip); border: 1px solid var(--line); border-radius: 14px; padding: 12px 16px; min-width: 0; }
-    .cd > .main { background: var(--acc-soft); border-color: color-mix(in srgb, var(--acc) 35%, transparent); }
-    .cd span { display: block; color: var(--sub); font-size: 12.5px; }
-    .cdv { font-size: 34px; font-weight: 800; line-height: 1.15; letter-spacing: -.5px; white-space: nowrap; }
-    .cd .main .cdv { color: var(--acc); }
-    .cdv small { font-size: 14px; font-weight: 600; color: var(--sub); margin: 0 6px 0 2px; letter-spacing: 0; }
-    .cdv.sm { font-size: 24px; }
+  function ring(el, o) {
+    const r = 76, C = 2 * Math.PI * r, sum = o.parts.reduce((s, p) => s + p.v, 0), total = o.total || sum, f = o.fmt || plainNum, gap = o.parts.filter(p => p.v).length > 1 ? 3 : 0;
+    let at = 0;
+    const arcs = total ? o.parts.filter(p => p.v > 0).map(p => { const len = Math.min(1, p.v / total) * C, s = `<circle cx="92" cy="92" r="${r}" fill="none" stroke="${col(p.color)}" stroke-width="14" stroke-dasharray="${Math.max(1, len - gap).toFixed(2)} ${(C * 2).toFixed(2)}" stroke-dashoffset="${(-at - gap / 2).toFixed(2)}" transform="rotate(-90 92 92)" data-tip="${esc(`${p.name}\n${f(p.v)} · ${(p.v / total * 100).toFixed(1)}%`)}"/>`; at += len; return s; }).join('') : '';
+    el.innerHTML = `<svg viewBox="0 0 184 184" role="img" aria-label="${esc(o.name || '')}"><circle cx="92" cy="92" r="${r}" fill="none" stroke="var(--track)" stroke-width="14"/>${arcs}</svg><div class="mid"><div class="val">${esc(o.big)}</div><div class="lab">${esc(o.sub || '')}</div></div>`;
+  }
 
-    .two { display: grid; grid-template-columns: 3fr 2fr; gap: 16px; }
-    .two.even { grid-template-columns: 1fr 1fr; }
-    .chart { position: relative; }
-    .chart svg { width: 100%; height: auto; display: block; }
-    .chart text { fill: var(--sub); font-size: 11px; }
-    .legend { display: flex; gap: 14px; font-size: 12px; color: var(--sub); }
-    .tip { position: absolute; pointer-events: none; background: var(--solid); border: 1px solid var(--line); border-radius: 8px;
-      padding: 6px 10px; font-size: 12px; white-space: nowrap; display: none; box-shadow: 0 6px 18px rgba(0,0,0,.12); z-index: 2; }
+  /* 瀑布和前后对比都是“名字 | 图 | 数字”三列，和 rank 用同一套样式 */
+  const span = vals => { const lo = Math.min(0, ...vals), hi = Math.max(0, ...vals), w = hi - lo || 1; return v => (v - lo) / w * 100; };
+  function fall(el, o) {
+    const f = o.fmt || plainNum; let at = 0;
+    const rows = o.rows.map(([name, v]) => { if (v === undefined) return { name, v: at, a: 0, b: at, sum: 1 }; const a = at; at = +(at + v).toFixed(10); return { name, v, a, b: at }; }), p = span(rows.flatMap(r => [r.a, r.b]));
+    el.innerHTML = `<div class="rank" style="--z:${p(0).toFixed(2)}%">${rows.map((r, i) => { const l = Math.min(p(r.a), p(r.b)), w = Math.abs(p(r.a) - p(r.b)); return `<div${r.sum ? ' class="sum"' : ''} data-tip="${esc(`${r.name} ${f(r.v)}${r.sum ? '' : `\n到这里 ${f(r.b)}`}`)}"><span>${esc(r.name)}</span><div class="fall"><i style="left:${l.toFixed(2)}%;width:max(2px,${w.toFixed(2)}%);background:${col(r.sum ? '--ink' : r.v < 0 ? '--crit' : '--good')}"></i>${i < rows.length - 1 ? `<u style="left:${p(r.b).toFixed(2)}%"></u>` : ''}</div><span class="${r.sum ? (r.v < 0 ? 'g-crit' : r.v > 0 ? 'g-good' : '') : ''}">${esc(f(r.v))}</span></div>`; }).join('')}</div>`;
+  }
+  function pair(el, o) {
+    const f = o.fmt || plainNum, all = o.rows.flatMap(r => [r[1], r[2]]), p = span(all), c = o.colors || ['--s2', '--s1'];
+    el.innerHTML = `<div class="rank" style="--z:${p(0).toFixed(2)}%">${o.rows.map(([name, a, b]) => `<div data-tip="${esc(`${name}\n${o.names[0]} ${f(a)}\n${o.names[1]} ${f(b)}`)}"><span>${esc(name)}</span><div class="fall"><i class="thin" style="left:${Math.min(p(a), p(b)).toFixed(2)}%;width:${Math.abs(p(a) - p(b)).toFixed(2)}%"></i><em style="left:${p(a).toFixed(2)}%;background:${col(c[0])}"></em><em style="left:${p(b).toFixed(2)}%;background:${col(c[1])}"></em></div><span><span class="dim">${esc(f(a))} →</span> ${esc(f(b))}</span></div>`).join('')}</div>`;
+  }
 
-    /* distribution columns */
-    .cols { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; align-items: end; height: 220px; }
-    .col { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-width: 0; }
-    .col .n { font-size: 12px; font-weight: 700; }
-    .col .p { font-size: 11px; color: var(--sub); margin-bottom: 4px; }
-    .col .b { width: 100%; max-width: 38px; background: linear-gradient(180deg, var(--acc), color-mix(in srgb, var(--acc) 55%, transparent)); border-radius: 8px 8px 3px 3px; min-height: 3px; }
-    .col .l { font-size: 11px; color: var(--sub); margin-top: 6px; text-align: center; line-height: 1.2; white-space: nowrap; }
+  function dots(el, o) {
+    const W = Math.max(200, el.clientWidth), H = o.h || 290, L = 64, R = 16, T = 28, Bm = 46, X = o.x || {}, Y = o.y || {}, fx = X.fmt || plainNum, fy = Y.fmt || plainNum;
+    const axis = (vals, k, n) => { if (k.log) { const all = []; for (let e = -9; e < 13; e++) for (const q of [1, 2, 5]) all.push(+(q * 10 ** e).toPrecision(3)); const a = all.findLast(v => v <= Math.min(...vals)), b = all.find(v => v >= Math.max(...vals) && v > a), t = all.filter(v => v >= a && v <= b), s = Math.log10(b / a); return { t: t.length > n ? t.filter(v => Number.isInteger(+Math.log10(v).toFixed(6))) : t, p: v => Math.log10(v / a) / s }; } const t = nice(Math.min(...(k.zero === false ? [] : [0]), ...vals), Math.max(...vals), n); return { t, p: v => (v - t[0]) / (t.at(-1) - t[0]) }; };
+    const ax = axis(o.pts.map(p => p[0]), X, Math.max(2, Math.min(9, Math.floor((W - L - R) / 70)))), ay = axis(o.pts.map(p => p[1]), Y, Y.log ? 7 : 4), px = v => L + ax.p(v) * (W - L - R), py = v => H - Bm - ay.p(v) * (H - T - Bm);
+    const ref = Y.ref && `<line x1="${L}" x2="${W - R}" y1="${n1(py(Y.ref[0]))}" y2="${n1(py(Y.ref[0]))}" stroke="var(--warn)" stroke-dasharray="5 4"/><text x="${W - R}" y="${n1(py(Y.ref[0]) - 6)}" text-anchor="end">${esc(Y.ref[1])}</text>`;
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.name || '')}">${ay.t.map(v => `<line x1="${L}" x2="${W - R}" y1="${n1(py(v))}" y2="${n1(py(v))}" stroke="var(--grid)"/><text x="${L - 8}" y="${n1(py(v) + 4)}" text-anchor="end">${esc(fy(v))}</text>`).join('')}${ax.t.map(v => `<text x="${n1(px(v))}" y="${H - Bm + 19}" text-anchor="${px(v) > W - R - 20 ? 'end' : 'middle'}">${esc(fx(v))}</text>`).join('')}<text x="${L}" y="13">${esc(Y.name || '')}</text><text x="${W - R}" y="${H - 4}" text-anchor="end">${esc(X.name || '')}</text>${ref || ''}${o.pts.map(p => `<g data-tip="${esc(`${p[2] || ''}\n${X.name || ''} ${fx(p[0])}\n${Y.name || ''} ${fy(p[1])}`)}"><circle cx="${n1(px(p[0]))}" cy="${n1(py(p[1]))}" r="12" fill="transparent"/><circle cx="${n1(px(p[0]))}" cy="${n1(py(p[1]))}" r="5" fill="${col(p[3] || '--s1')}" fill-opacity=".75" stroke="var(--halo)" stroke-width="1.5"/></g>`).join('')}</svg>`;
+  }
 
-    .px { font-size: 40px; font-weight: 800; line-height: 1.1; }
-    .px small { font-size: 16px; color: var(--sub); font-weight: 600; margin-left: 6px; }
-    .pxchg { color: var(--sub); font-size: 12.5px; margin-top: 2px; }
-    .up { color: var(--acc-3); } .dn { color: #d9534f; }
-    .mini { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 14px; }
-    .mini div { background: var(--chip); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; min-width: 0; }
-    .mini span { display: block; color: var(--sub); font-size: 12px; }
-    .mini b { font-size: 16px; }
-    .mini div:last-child:nth-child(odd) { grid-column: span 2; }
-    .mini b .strong { display: inline; font-size: 18px; font-weight: 800; }
-    .mini b .up { color: var(--acc-3); } .mini b .dn { color: #e5484d; }
-    /* 价格卡片撑满与右侧「最近锁仓」等高：统计格平分剩余高度，说明贴底 */
-    .pxpanel { display: flex; flex-direction: column; }
-    .pxpanel .mini { flex: 1; grid-auto-rows: 1fr; }
-    .pxpanel .mini div { display: flex; flex-direction: column; justify-content: center; gap: 2px; }
-
-    .feed { display: grid; gap: 6px; }
-    .feed div { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: baseline; padding: 8px 10px; border-radius: 10px; background: var(--chip); border: 1px solid var(--line); font-size: 13px; }
-    .feed .t { color: var(--sub); font-size: 12px; white-space: nowrap; }
-    .feed a { text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .feed a:hover { color: var(--acc); }
-    .tag { display: inline-block; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 18px; }
-    .tag.m6 { background: var(--acc-soft); color: var(--acc); }
-    .tag.ipo { background: color-mix(in srgb, var(--acc-2) 18%, transparent); color: var(--acc-2); }
-    .tag.act { background: color-mix(in srgb, var(--acc-3) 18%, transparent); color: var(--acc-3); }
-    .tag.unl { background: color-mix(in srgb, #e5484d 16%, transparent); color: #e5484d; }
-    .tag.grp { margin-left: 6px; background: color-mix(in srgb, var(--sub) 18%, transparent); color: var(--ink); cursor: help; }
-    .tag.grp.off { background: color-mix(in srgb, var(--acc-2) 20%, transparent); color: var(--acc-2); }
-    .feed small { color: var(--sub); font-size: 11.5px; }
-
-    table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th { text-align: right; font-weight: 500; color: var(--sub); font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-    td { text-align: right; padding: 7px 8px; border-bottom: 1px dashed var(--line); white-space: nowrap; }
-    th:nth-child(-n+3), td:nth-child(-n+3) { text-align: left; }
-    td a { text-decoration: none; }
-    td a:hover { color: var(--acc); }
-    .tblwrap { overflow-x: auto; }
-    /* 同一地址跨卡片高亮 */
-    #feed > div { transition: background .15s, border-color .15s; }
-    #feed > div.hl { background: var(--acc-soft); border-color: var(--acc); }
-    tr.hl td { background: var(--acc-soft); }
-    tr.hl td:first-child { box-shadow: inset 3px 0 0 var(--acc); }
-    /* 徽章持有不足 30 天，无本轮回购资格 */
-    tr.inelig > td { opacity: .45; }
-    tr.inelig.hl > td { opacity: .8; }
-    .tip-u { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
-    td .weak { color: var(--sub); }
-
-    .facts { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
-    .facts > div { grid-column: span 2; background: var(--chip); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
-    .facts > .w2 { grid-column: span 4; }
-    .facts > .half { grid-column: span 3; }
-    .facts > .w3 { grid-column: span 6; }
-    .facts span { display: block; color: var(--sub); font-size: 12px; margin-bottom: 2px; }
-    code { font-size: 12px; word-break: break-all; }
-    .foot { color: var(--sub); font-size: 12px; display: grid; gap: 6px; }
-    .tokenbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 6px; padding-top: 12px; border-top: 1px dashed var(--line); }
-    .tokenbar .addr { color: var(--ink); text-decoration: none; word-break: break-all; }
-    .tokenbar .addr:hover { color: var(--acc); }
-    .more { margin-top: 8px; }
-    .more summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; color: var(--sub); font-size: 13px; padding: 4px 2px; user-select: none; }
-    .more summary::-webkit-details-marker { display: none; }
-    .more summary::after { content: ""; width: 7px; height: 7px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
-      transform: rotate(45deg) translateY(-2px); transition: transform .2s; }
-    .more[open] summary::after { transform: rotate(-135deg) translateX(-2px); }
-    .more summary:hover { color: var(--acc); }
-    /* 锁仓地址表：前 20 行常显，其余同一张表里折叠，列宽上下一致；按钮始终在卡片最下面 */
-    table.fold tr.extra { display: none; }
-    .toggle { margin-top: 8px; background: none; border: 0; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; color: var(--sub); font: inherit; font-size: 13px; padding: 4px 2px; }
-    .toggle::after { content: ""; width: 7px; height: 7px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
-      transform: rotate(45deg) translateY(-2px); transition: transform .2s; }
-    .toggle.open::after { transform: rotate(-135deg) translateX(-2px); }
-    .toggle:hover { color: var(--acc); }
-    .more .facts, .more .tblwrap { margin-top: 10px; }
-
-    @media (max-width: 860px) {
-      .two, .two.even { grid-template-columns: 1fr; }
-      .cd { grid-template-columns: 1fr; }
-    }
-    @media (max-width: 640px) {
-      .cdv { font-size: 28px; }
-      .cdv.sm { font-size: 20px; }
-    }
-    @media (max-width: 640px) {
-      body { padding: 16px 16px 32px; }
-      .hero { grid-template-columns: 1fr; gap: 20px; }
-      .gauge { width: 150px; height: 150px; justify-self: center; }
-      .big { font-size: 42px; }
-      .bigusd { display: block; margin: 4px 0 0; font-size: 20px; }
-      .kv { grid-template-columns: 1fr 1fr; }
-      .kv div:nth-child(3) { grid-column: span 2; border-left: 0; padding-left: 0; }
-      .facts > div, .facts > .w2, .facts > .half { grid-column: span 6; }
-      .cols { height: 180px; gap: 4px; }
-      .px { font-size: 32px; }
-      .tl .mk { font-size: 10.5px; }
-    }
-  </style>
+  const kinds = { time, ring, fall, pair, dots }, live = new Map();
+  const draw = el => { const q = live.get(el), w = el.clientWidth; if (w && w !== q.w) { q.w = w; if (el.matches(':hover')) hide(); kinds[q.o.type || 'time'](el, q.o); } };
+  const ro = new ResizeObserver(list => list.forEach(e => draw(e.target)));
+  /* 再调一次就是更新：plot('名字',{…新的参数}) */
+  return (name, o) => document.querySelectorAll(`[data-chart="${name}"]`).forEach(el => { live.set(el, { o, w: 0 }); draw(el); ro.observe(el); });
+})();
+/* board-style charts end */
+</script>
 </head>
 <body>
 <main>
-  <div class="top">
-    <div><h1>pPOLY 锁仓看板</h1></div>
-    <div class="corner">
-      <nav class="links">
-        <a class="chip" href="https://github.com/bibi45c/ppoly-lock-monitor" target="_blank" rel="noopener" title="页面源码">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
-        <a class="chip" href="https://app.paimon.finance/points?tab=staking&amp;pool=0xde4da55b45c4634517111d3e4fd8f3a39c643bf9" target="_blank" rel="noopener" title="Paimon 锁仓页面">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></g></svg>Paimon</a>
-        <button class="chip theme" id="themeBtn" type="button" title="切换深浅色" aria-label="切换深浅色">
-          <svg class="sun" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="3"/><path d="M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3 3l1 1M12 12l1 1M3 13l1-1M12 4l1-1"/></g></svg>
-          <svg class="moon" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" d="M13.5 9.5A5.5 5.5 0 016.5 2.5a5.5 5.5 0 107 7z"/></svg>
-        </button>
-      </nav>
-      <div class="live" id="live"><i></i><span id="liveText">连接中…</span></div>
-    </div>
-  </div>
+<nav class="nav"><a id="allBoards" href="https://juiceless.cn/zh/boards/" data-en="← All boards">← 全部看板</a><div>
+  <a href="https://github.com/bibi45c/ppoly-lock-monitor" target="_blank" rel="noopener" title="页面源码" data-en-title="Page source">GitHub</a>
+  <a href="https://app.paimon.finance/points?tab=staking&amp;pool=0xde4da55b45c4634517111d3e4fd8f3a39c643bf9" target="_blank" rel="noopener" title="Paimon 锁仓页面" data-en-title="Paimon lock-up page">Paimon</a>
+  <button id="langBtn" type="button"></button></div></nav>
+<header><div><h1 data-en="pPOLY lock tracker">pPOLY 锁仓看板</h1></div>
+  <div class="meta"><span class="state" id="live" role="status" data-en="Connecting…">连接中…</span></div></header>
 
-  <section class="panel hero">
-    <div>
-      <div class="big-label">已锁仓 pPOLY</div>
-      <div class="big"><span id="total">—</span><small>pPOLY</small><span class="bigusd" id="usd">—</span></div>
-      <div class="kv">
-        <div><span>锁仓地址</span><b id="wallets">—</b></div>
-        <div><span>6 个月 / IPO 地址</span><b><span class="c1" id="n6">—</span><em>/</em><span class="c2" id="nIpo">—</span></b></div>
-        <div><span>单地址 均值 / 中位数</span><b><span id="avg">—</span><em>/</em><span class="c1" id="med">—</span></b></div>
-      </div>
-    </div>
-    <div>
-      <div class="gauge">
-        <svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52" fill="none" stroke="var(--track)" stroke-width="12"/>
-          <circle id="ringIpo" cx="60" cy="60" r="52" fill="none" stroke="var(--acc-2)" stroke-width="12" stroke-dasharray="0 327"/>
-          <circle id="ring6" cx="60" cy="60" r="52" fill="none" stroke="var(--acc)" stroke-width="12" stroke-dasharray="0 327"/></svg>
-        <div class="c"><b id="supply">—</b><span>占 pPOLY 总量</span></div>
-      </div>
-      <div class="glegend"><span><i style="background:var(--acc)"></i>6 个月 <b id="a6">—</b> <em id="p6"></em></span><span><i style="background:var(--acc-2)"></i>IPO <b id="aIpo">—</b> <em id="pIpo"></em></span></div>
-    </div>
-  </section>
+<section class="card hero">
+  <div><div class="lab" data-en="pPOLY locked">已锁仓 pPOLY</div>
+    <div class="big"><span id="total">—</span><small>pPOLY</small></div><div class="usd" id="usd">—</div></div>
+  <div class="ringrow"><figure class="ring" data-chart="ring"></figure><div>
+    <div class="kv"><span><span class="key"><i class="sq"></i><span data-en="6-month">6 个月</span></span></span><span><span id="a6">—</span> · <span id="p6">—</span></span></div>
+    <div class="kv"><span><span class="key" style="--k:var(--s2)"><i class="sq"></i>IPO</span></span><span><span id="aIpo">—</span> · <span id="pIpo">—</span></span></div></div></div>
+  <div class="tiles" style="--n:3">
+    <div class="tile"><div class="lab" data-en="Addresses with locks">锁仓地址</div><div class="val" id="wallets">—</div></div>
+    <div class="tile"><div class="lab" data-en="6-month / IPO addresses">6 个月 / IPO 地址</div><div class="val"><span id="n6">—</span><em>/</em><span id="nIpo">—</span></div></div>
+    <div class="tile"><div class="lab" data-en="Per address: mean / median">单地址 均值 / 中位数</div><div class="val"><span id="avg">—</span><em>/</em><span id="med">—</span></div></div></div>
+</section>
 
-  <section class="panel">
-    <div class="ptitle"><b>首轮回购进度</b><span>北京时间 · 公告时刻按 Paimon 前端取 12/24 08:00</span></div>
-    <div class="cd">
-      <div class="main"><span>距 12/24 公布回购价格与额度</span><div class="cdv" id="cdAnn">—</div></div>
-      <div><span>距 12/31 首轮回购</span><div class="cdv sm" id="cdR1">—</div></div>
-      <div><span title="徽章到 12/31 持有满 30 天（12/01 08:00 前获得）的地址，当前锁仓量合计">满 30 天已锁仓 pPOLY</span><div class="cdv sm" id="eHeld">—</div></div>
-    </div>
-    <div class="tl">
-      <div class="rail"></div><div class="fill" id="tlFill"></div>
-      <div class="mk now" id="mkNow"><span></span></div><div class="mk ev" id="mkAnn"><span></span></div>
-      <div class="ends" style="left:0">11/16 锁仓上线</div><div class="ends" style="right:0">12/31 首轮回购</div>
-    </div>
-  </section>
+<section class="card"><div class="head"><h2 data-en="Second buyback progress">第二轮回购进度</h2><span class="side" data-en="UTC+8 · 2027 dates, per Paimon's website">北京时间 · 都是 2027 年，日期按 Paimon 官网</span></div>
+  <div class="tiles" style="--n:3">
+    <div class="tile"><div class="lab" data-en="Until price and quota announcement (03-24)">距 3/24 公布回购价格与额度</div><div class="val" id="cdAnn">—</div></div>
+    <div class="tile"><div class="lab" data-en="Until second buyback (03-31)">距 3/31 第二轮回购</div><div class="val" id="cdRound">—</div></div>
+    <div class="tile"><div class="lab"><span class="tip-u" title="徽章到 3/31 持有满 30 天（3/1 08:00 前获得）的地址，当前锁仓量合计" data-en-title="Total now locked by addresses whose badge will be at least 30 days old on 03-31 (received before 03-01 08:00)" data-en="pPOLY locked, eligible on 03-31">到 3/31 满 30 天的锁仓 pPOLY</span></div><div class="val" id="eHeld">—</div></div></div>
+  <div class="bar time" id="tl"><i id="tlFill"></i><u id="mkAnn"><span></span></u><u class="now" id="mkNow"><span></span></u><em id="tlNow"></em></div>
+  <div class="ends"><span data-en="12-31 First buyback">12/31 首轮回购</span><span data-en="03-31 Second buyback">3/31 第二轮回购</span></div>
+  <div class="scroll" style="margin-top:28px"><table>
+    <thead><tr><th data-en="Past buybacks">回购记录</th><th data-en="Opened (UTC+8)">开始（北京）</th><th data-en="Price">价格</th><th data-en="Quota">额度</th><th data-en="Bought back">已回购</th><th data-en="Paid">付出</th><th data-en="Result">结果</th></tr></thead>
+    <tbody id="rounds"></tbody></table></div>
+</section>
 
-  <section class="two">
-    <div class="panel">
-      <div class="ptitle"><b>锁仓曲线</b>
-        <span class="legend"><span><i style="background:var(--acc)"></i>累计锁仓</span><span><i style="background:var(--acc-2)"></i>每日新增</span></span></div>
-      <div class="chart"><svg id="svg" viewBox="0 0 640 300"></svg><div class="tip" id="tip"></div></div>
-      <div class="foot" style="margin-top:8px">按每个锁仓的创建时间累计，加仓计入该地址首次锁仓那天。</div>
-    </div>
-    <div class="panel">
-      <div class="ptitle"><b>单地址锁仓量分布</b><span>单位：地址数</span></div>
-      <div class="cols" id="cols"></div>
-      <div class="foot" style="margin-top:12px">每列为「上一列上限 &lt; 数量 ≤ 本列上限」；最低锁仓 50 pPOLY。</div>
-    </div>
-  </section>
+<div class="two">
+<section class="card"><div class="head"><h2 data-en="Lock-up over time">锁仓曲线</h2><span class="side"><span class="key"><i></i><span data-en="Total locked">累计锁仓</span></span><span class="key" style="--k:var(--s2)"><i></i><span data-en="Added per day">每日新增</span></span></span></div>
+  <figure data-chart="lock"></figure>
+  <p class="small dim" style="margin-top:10px" data-en="Counted by the time each lock was created. Top-ups count on the day the address first locked.">按每个锁仓的创建时间累计，加仓计入该地址首次锁仓那天。</p></section>
+<section class="card"><div class="head"><h2 data-en="Locked per address">单地址锁仓量分布</h2><span class="side" data-en="Number of addresses">单位：地址数</span></div>
+  <div class="cols" id="cols"></div>
+  <p class="small dim" style="margin-top:12px" data-en="Each bar covers amounts above the previous limit, up to and including its own. The minimum lock is 50 pPOLY.">每列为「上一列上限 &lt; 数量 ≤ 本列上限」；最低锁仓 50 pPOLY。</p></section>
+</div>
 
-  <section class="two even">
-    <div class="panel pxpanel">
-      <div class="ptitle"><b>pPOLY 二级价格</b><span>DexScreener · 流动性最大的池子</span></div>
-      <div><div class="px" id="px">—<small>USD</small></div><div class="pxchg" id="pxChg">&nbsp;</div></div>
-      <div class="mini" id="pxStats"></div>
-      <div class="foot" style="margin-top:10px">发行价 $15.50；回购承诺「高于发行价」，具体价格与额度 12/24 公布。</div>
-    </div>
-    <div class="panel">
-      <div class="ptitle"><b>最近锁仓</b><span id="feedNote"></span></div>
-      <div class="feed" id="feed"></div>
-    </div>
-  </section>
+<div class="two even">
+<section class="card"><div class="head"><h2 data-en="pPOLY market price">pPOLY 二级价格</h2><span class="side" data-en="DexScreener · deepest pool">DexScreener · 流动性最大的池子</span></div>
+  <div class="big px" id="px">—<small>USD</small></div><p class="small dim" id="pxChg">&nbsp;</p>
+  <div class="tiles" style="--n:3" id="pxStats"></div>
+  <p class="small dim" style="margin-top:16px" data-en="Issue price: $15.50. The first buyback was filled at $15.50; the price and quota of the second are announced on 03-24.">发行价 $15.50；首轮回购按 $15.50 成交，第二轮的价格与额度 3/24 公布。</p></section>
+<section class="card"><div class="head"><h2 data-en="Latest activity">最近锁仓</h2><span class="side" id="feedNote"></span></div><div class="feed" id="feed"></div></section>
+</div>
 
-  <section class="panel">
-    <div class="ptitle"><b>锁仓地址</b><span id="tblNote">按锁仓量排序</span></div>
-    <div class="tblwrap"><table id="tbl"></table></div>
-    <button class="toggle" id="tblMore" type="button" style="display:none"></button>
-  </section>
+<section class="card"><div class="head"><h2 data-en="Addresses with locks">锁仓地址</h2><span class="side" id="tblNote" data-en="Sorted by amount">按锁仓量排序</span></div>
+  <table class="tall" id="tbl" style="--cols:auto minmax(max-content,1fr) repeat(7,auto);--h:min(900px,85vh)"><thead></thead><tbody tabindex="0"></tbody></table>
+  <button class="btn fold" id="tblMore" type="button" hidden></button></section>
 
-  <section class="panel" id="unlPanel" hidden>
-    <div class="ptitle"><b>提前解锁明细</b><span id="unlNote"></span></div>
-    <div class="tblwrap"><table id="unlTbl"></table></div>
-    <button class="toggle" id="unlMore" type="button" style="display:none"></button>
-  </section>
+<section class="card" id="unlPanel" hidden><div class="head"><h2 data-en="Early unlocks">提前解锁明细</h2><span class="side" id="unlNote"></span></div>
+  <table class="tall" id="unlTbl" style="--cols:auto minmax(max-content,1fr) repeat(8,auto);--h:min(560px,85vh)"><thead></thead><tbody tabindex="0"></tbody></table>
+  <button class="btn fold" id="unlMore" type="button" hidden></button></section>
 
-  <section class="panel">
-    <div class="ptitle"><b>规则要点</b><span>摘自 Paimon 页面，以官方为准</span></div>
-    <div class="facts">
-      <div><span>门槛</span>锁 50 pPOLY 及以上获 Unicorn HODLer 徽章，每钱包一个锁仓</div>
-      <div><span>回购</span>每季度末，价格高于 $15.50 发行价；首轮 12/31，12/24 公布价格与额度</div>
-      <div><span>回购上限</span>不超过自己的锁仓量；卖的是钱包里未锁的 pPOLY，锁仓部分不动</div>
-    </div>
-    <details class="more">
-      <summary>更多规则（两种锁、成交、PP 奖励、解锁、合约）</summary>
-      <div class="facts">
-        <div class="half"><span>6 个月锁</span>从锁仓时起 180 天，加仓重新计时；1.5× 积分，无 PP；到期徽章失效，再加仓可续，提取即销毁徽章</div>
-        <div class="half"><span>IPO 锁</span>无固定到期，Polymarket IPO 或被收购（30 天内）后开放提取；2× 积分；12/31 前可加入，6 个月锁可单向转入</div>
-        <div class="half"><span>成交</span>每轮有总额度，先到先得，可能只成交一部分或完全不成交</div>
-        <div class="half"><span>PP 奖励（仅 IPO 锁）</span>12/31 按每锁 1 pPOLY 投入 1 PP，按锁仓量分配，解锁时随 pPOLY 发放</div>
-        <div class="w3"><span>合约（BSC）</span>
-          锁仓 <a class="mono" href="https://bscscan.com/address/0xde4da55b45c4634517111d3e4fd8f3a39c643bf9" target="_blank" rel="noopener"><code>0xde4da55b45c4634517111d3e4fd8f3a39c643bf9</code></a> ·
-          徽章 <a class="mono" href="https://bscscan.com/token/0x3507b3ef34998dc87157658432bad694b96927ce" target="_blank" rel="noopener"><code>0x3507b3ef34998dc87157658432bad694b96927ce</code></a> ·
-          pPOLY <a class="mono" href="https://bscscan.com/token/0x1d80392d12caaaf9e333bb0bb7f021eacf297fe6" target="_blank" rel="noopener"><code>0x1d80392d12caaaf9e333bb0bb7f021eacf297fe6</code></a></div>
-      </div>
-    </details>
-  </section>
+<section class="card"><div class="head"><h2 data-en="Key rules">规则要点</h2><span class="side" data-en="From Paimon's pages; the official text prevails">摘自 Paimon 页面，以官方为准</span></div>
+  <div class="tiles facts" style="--n:3">
+    <div class="tile"><div class="lab" data-en="Minimum">门槛</div><p data-en="Lock 50 pPOLY or more to receive the Unicorn HODLer badge. One lock per wallet.">锁 50 pPOLY 及以上获 Unicorn HODLer 徽章，每钱包一个锁仓</p></div>
+    <div class="tile"><div class="lab" data-en="Buyback">回购</div><p data-en="At the end of each quarter. Paimon says above the $15.50 issue price; the first was filled at $15.50. Next: 03-31, with price and quota announced on 03-24.">每季度末；官方写的是高于 $15.50 发行价，首轮实际按 $15.50 成交。下一轮 3/31，3/24 公布价格与额度</p></div>
+    <div class="tile"><div class="lab" data-en="Buyback limit">回购上限</div><p data-en="Up to the amount you have locked. You sell unlocked pPOLY from your wallet; the locked part stays in place.">不超过自己的锁仓量；卖的是钱包里未锁的 pPOLY，锁仓部分不动</p></div></div>
+  <details><summary data-en="More rules (lock types, fills, PP rewards, unlocking, contracts)">更多规则（两种锁、成交、PP 奖励、解锁、合约）</summary>
+    <div class="tiles facts" style="--n:2">
+      <div class="tile"><div class="lab" data-en="6-month lock">6 个月锁</div><p data-en="180 days from locking; a top-up restarts the clock. 1.5× points, no PP. At expiry the badge lapses; topping up renews it, and withdrawing burns it.">从锁仓时起 180 天，加仓重新计时；1.5× 积分，无 PP；到期徽章失效，再加仓可续，提取即销毁徽章</p></div>
+      <div class="tile"><div class="lab" data-en="IPO lock">IPO 锁</div><p data-en="No fixed expiry. Withdrawals open after Polymarket's IPO or acquisition (within 30 days). 2× points. Deadline to join: 2026-12-31 (UTC); a 6-month lock can be converted to it, but not back.">无固定到期，Polymarket IPO 或被收购（30 天内）后开放提取；2× 积分；加入截止 2026/12/31（UTC），6 个月锁可单向转入</p></div>
+      <div class="tile"><div class="lab" data-en="Fills">成交</div><p data-en="Each round has a total quota, first come, first served. An order may be filled in part or not at all.">每轮有总额度，先到先得，可能只成交一部分或完全不成交</p></div>
+      <div class="tile"><div class="lab" data-en="PP rewards (IPO lock only)">PP 奖励（仅 IPO 锁）</div><p data-en="1 PP per pPOLY locked goes into the pool on 2026-12-31, shared by locked amount and paid out with the pPOLY at unlock.">2026/12/31 按每锁 1 pPOLY 投入 1 PP，按锁仓量分配，解锁时随 pPOLY 发放</p></div></div>
+    <div class="facts" style="margin-top:16px"><div class="lab" data-en="Contracts (BSC)">合约（BSC）</div><div class="addrs">
+      <span data-en="Lock-up">锁仓</span><a class="hex" href="https://bscscan.com/address/0xde4da55b45c4634517111d3e4fd8f3a39c643bf9" target="_blank" rel="noopener">0xde4da55b45c4634517111d3e4fd8f3a39c643bf9</a>
+      <span data-en="Badge">徽章</span><a class="hex" href="https://bscscan.com/token/0x3507b3ef34998dc87157658432bad694b96927ce" target="_blank" rel="noopener">0x3507b3ef34998dc87157658432bad694b96927ce</a>
+      <span>pPOLY</span><a class="hex" href="https://bscscan.com/token/0x1d80392d12caaaf9e333bb0bb7f021eacf297fe6" target="_blank" rel="noopener">0x1d80392d12caaaf9e333bb0bb7f021eacf297fe6</a></div></div>
+  </details></section>
 
-  <div class="foot">
-    <div>非官方看板，数据直接读 BSC 链上合约（徽章 NFT 逐个 <code>ownerOf</code> → 锁仓合约 <code>getLock</code>），每分钟刷新；价格来自 DexScreener。不构成投资建议。</div>
-    <div id="footSnap"></div>
-    <div class="tokenbar">
-      <span>pPOLY 代币（BSC）</span>
-      <a class="mono addr" href="https://bscscan.com/token/0x1d80392d12caaaf9e333bb0bb7f021eacf297fe6" target="_blank" rel="noopener" title="在 BscScan 查看">0x1d80392d12caaaf9e333bb0bb7f021eacf297fe6</a>
-      <button class="chip" type="button" id="copyToken">复制</button>
-      <a class="chip" href="https://pancakeswap.finance/swap?chain=bsc&amp;inputCurrency=0x55d398326f99059fF775485246999027B3197955&amp;outputCurrency=0x1d80392d12caaaf9e333bb0bb7f021eacf297fe6" target="_blank" rel="noopener">在 PancakeSwap 购买 ↗</a>
-    </div>
-  </div>
+<footer class="foot">
+  <div data-en="Unofficial. Data is read directly from BSC contracts (&lt;code&gt;ownerOf&lt;/code&gt; for each badge NFT, then &lt;code&gt;getLock&lt;/code&gt; on the lock-up contract) and refreshed every minute; prices come from DexScreener. Not investment advice.">非官方看板，数据直接读 BSC 链上合约（徽章 NFT 逐个 <code>ownerOf</code> → 锁仓合约 <code>getLock</code>），每分钟刷新；价格来自 DexScreener。不构成投资建议。</div>
+  <div id="footSnap"></div>
+  <div class="addr"><span data-en="pPOLY token (BSC)">pPOLY 代币（BSC）</span>
+    <a class="hex" href="https://bscscan.com/token/0x1d80392d12caaaf9e333bb0bb7f021eacf297fe6" target="_blank" rel="noopener" title="在 BscScan 查看" data-en-title="View on BscScan">0x1d80392d12caaaf9e333bb0bb7f021eacf297fe6</a>
+    <button class="btn" type="button" id="copyToken" data-en="Copy">复制</button>
+    <a class="btn" href="https://pancakeswap.finance/swap?chain=bsc&amp;inputCurrency=0x55d398326f99059fF775485246999027B3197955&amp;outputCurrency=0x1d80392d12caaaf9e333bb0bb7f021eacf297fe6" target="_blank" rel="noopener" data-en="Buy on PancakeSwap ↗">在 PancakeSwap 购买 ↗</a></div>
+</footer>
 </main>
 
 <script>
@@ -374,34 +478,49 @@ const SUPPLY = 322580.65, ISSUE = 15.5;
 const SEL = { ownerOf: '6352211e', getLock: '6b9db4e6', totalLocked: '05a9f274', activeCount: '4ac3a13a', balanceOf: '70a08231' };
 const RPCS = ['https://bsc-rpc.publicnode.com', 'https://bsc-dataseed.bnbchain.org'];
 const T = (y, m, d, h = 0) => Date.UTC(y, m - 1, d, h) / 1000;
-const LAUNCH = T(2026, 11, 16), ANNOUNCE = T(2026, 12, 24), ROUND1 = T(2026, 12, 31);
-// 官方（TG 管理员 11/20）：持有徽章满 30 天才能参与回购；快照细则未公布，这里按首轮回购日往前 30 天算
-const ELIG_CUT = ROUND1 - 30 * 86400;
+const LAUNCH = T(2026, 11, 16);
+// 回购日期取自 Paimon 官网代码：2026-12-31、2027-03-31、06-30、09-30、12-31，每轮提前 7 天公布价格与额度。
+// 一轮结束后要改：LAST、ROUND 往后挪一轮，DONE 加一行，页面里写着轮次和日期的字（搜“第二轮”“3/31”“3/24”）也要改
+const LAST = T(2026, 12, 31), ROUND = T(2027, 3, 31), ANNOUNCE = ROUND - 7 * 86400;
+// 回购合约里读到的结果（currentRound 0：单价 15.5 USDT，额度 1,000，已回购 1,000），2026-12-31 核对
+const BUYBACK = '0xb6e7246ef8aed47a3eb8a5e04827d4492ffa09d3';
+const DONE = [{ zh: '首轮', en: 'First', start: 1798693200, price: 15.5, quota: 1000, bought: 1000 }];
+// 官方（TG 管理员 11/20）：持有徽章满 30 天才能参与回购；快照细则未公布，这里按下一轮回购日往前 30 天算
+const ELIG_CUT = ROUND - 30 * 86400;
 const BATCH = 40, MISS_LIMIT = 8, REFRESH = 60000;
 
 const $ = (id) => document.getElementById(id);
+
+// ---------- 语言 ----------
+// 中文写在页面里，英文写在旁边的 data-en；脚本里的字用 L(中文, 英文)。英文的 · 和 / 不放到行首
+const EN = document.documentElement.lang === 'en';
+const keep = (s) => s.replace(/ ([·/]) /g, '\u00a0$1 ');
+const L = (zh, en) => EN ? keep(en) : zh;
+if (EN) {
+  document.title = 'pPOLY lock tracker';
+  $('allBoards').href = 'https://juiceless.cn/boards/';
+  document.querySelectorAll('[data-en]').forEach((e) => { e.innerHTML = keep(e.dataset.en).replace(/\b(?:\d{4}-)?\d\d-\d\d\b(?!-)/g, '<span class="nb">$&</span>'); });
+  document.querySelectorAll('[data-en-title]').forEach((e) => { e.title = e.dataset.enTitle; });
+}
+$('langBtn').textContent = EN ? '中文' : 'English'; $('langBtn').lang = EN ? 'zh-CN' : 'en';
+$('langBtn').onclick = () => { const v = EN ? 'zh' : 'en'; try { localStorage.setItem('plock-lang', v); } catch {} const u = new URL(location.href); u.searchParams.set('lang', v); location.assign(u.href); };
+
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const fmt = (v, d = 2) => Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) : '—';
 const fmt0 = (v) => fmt(v, 0);
 const usd = (v) => !Number.isFinite(v) ? '—' : v >= 1e6 ? '$' + fmt(v / 1e6, 2) + 'M' : v >= 1e4 ? '$' + fmt(v / 1e3, 1) + 'K' : '$' + fmt0(v);
 const short = (a) => a.slice(0, 6) + '…' + a.slice(-4);
-// 北京时间
+// 北京时间；中文写 12/31，英文写 12-31
+const SEP = EN ? '-' : '/';
 const bj = (ts, withYear) => { const d = new Date((ts + 8 * 3600) * 1000); const p = (n) => String(n).padStart(2, '0');
-  return (withYear ? d.getUTCFullYear() + '/' : '') + p(d.getUTCMonth() + 1) + '/' + p(d.getUTCDate()) + ' ' + p(d.getUTCHours()) + ':' + p(d.getUTCMinutes()); };
-const bjDay = (ts) => { const d = new Date((ts + 8 * 3600) * 1000); return (d.getUTCMonth() + 1) + '/' + d.getUTCDate(); };
+  return (withYear ? d.getUTCFullYear() + SEP : '') + p(d.getUTCMonth() + 1) + SEP + p(d.getUTCDate()) + ' ' + p(d.getUTCHours()) + ':' + p(d.getUTCMinutes()); };
+const bjDay = (ts) => { const d = new Date((ts + 8 * 3600) * 1000); return (d.getUTCMonth() + 1) + SEP + d.getUTCDate(); };
 const now = () => Math.floor(Date.now() / 1000);
 
-// ---------- theme ----------
-const root = document.documentElement;
-const isDark = () => root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
-const syncTheme = () => root.classList.toggle('is-dark', isDark());
-syncTheme();
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncTheme);
-$('themeBtn').onclick = () => { root.dataset.theme = isDark() ? 'light' : 'dark'; try { localStorage.setItem('plock-theme', root.dataset.theme); } catch {} syncTheme(); };
 $('copyToken').onclick = async () => {
   const b = $('copyToken');
-  try { await navigator.clipboard.writeText(PPOLY); b.textContent = '已复制'; } catch { b.textContent = '复制失败'; }
-  setTimeout(() => { b.textContent = '复制'; }, 1500);
+  try { await navigator.clipboard.writeText(PPOLY); b.textContent = L('已复制', 'Copied'); } catch { b.textContent = L('复制失败', 'Copy failed'); }
+  setTimeout(() => { b.textContent = L('复制', 'Copy'); }, 1500);
 };
 
 // ---------- chain ----------
@@ -462,14 +581,13 @@ async function readChain() {
 
 // ---------- state ----------
 let S = null, hist = [], price = null, costs = null, costsAt = 0, groups = {};
-const L = (l) => {
+const lockOf = (l) => {
   const o = { tokenId: l[0], owner: l[1], type: l[2], amount: l[3], usdtBase: l[4], createdAt: l[5], lockStart: l[6], lockEnd: l[7],
     convertedAt: l[8] || 0, lastAccrual: l[9] || 0, wallet: Number.isFinite(l[10]) ? l[10] : NaN };
   // 最近一次动作：6 个月锁加仓会重置 lockStart；lastAccrualTime 在加仓时也会更新（IPO 锁靠它）；转 IPO 记 convertedAt
   o.lastAct = Math.max(o.createdAt, o.lockStart, o.lastAccrual, o.convertedAt);
   o.act = o.convertedAt && o.convertedAt === o.lastAct ? 'conv' : o.lastAct > o.createdAt ? 'add' : 'new';
   // 回购资格（Paimon 锁仓页 FAQ）：到回购日持有徽章满 30 天；可卖上限为锁仓量，不要求每笔加仓都满 30 天
-  const a = o.owner.toLowerCase();
   o.elig = o.createdAt <= ELIG_CUT;
   o.held = o.elig ? o.amount : 0;
   return o;
@@ -477,7 +595,7 @@ const L = (l) => {
 
 function render() {
   if (!S) return;
-  const locks = S.locks.map(L);
+  const locks = S.locks.map(lockOf);
   const total = S.totalLocked;
   const n = locks.length;
   const six = locks.filter((l) => l.type === 0), ipo = locks.filter((l) => l.type === 1);
@@ -486,33 +604,31 @@ function render() {
   const med = n ? (n % 2 ? amts[(n - 1) / 2] : (amts[n / 2 - 1] + amts[n / 2]) / 2) : NaN;
   const t = now();
   $('total').textContent = fmt(total);
-  $('usd').textContent = price ? `≈ ${usd(total * price.p)}` : `≈ ${usd(total * ISSUE)}（按 $15.5）`;
-  $('usd').title = price ? `按现价 $${fmt(price.p, 2)} 计` : '暂无现价，按发行价 $15.5 计';
+  $('usd').textContent = price ? `≈ ${usd(total * price.p)}` : `≈ ${usd(total * ISSUE)}` + L('（按 $15.5）', ' (at $15.50)');
+  $('usd').title = price ? L(`按现价 $${fmt(price.p, 2)} 计`, `At the current price of $${fmt(price.p, 2)}`) : L('暂无现价，按发行价 $15.5 计', 'No current price; at the $15.50 issue price');
   $('wallets').textContent = fmt0(n);
   $('n6').textContent = six.length; $('nIpo').textContent = ipo.length;
   $('avg').textContent = n ? fmt(total / n, 1) : '—'; $('med').textContent = fmt(med, 1);
-  $('supply').textContent = (total / SUPPLY * 100).toFixed(3) + '%';
   $('a6').textContent = fmt(a6, 0); $('aIpo').textContent = fmt(aI, 0);
-  const C = 2 * Math.PI * 52, sum = a6 + aI || 1;
+  const sum = a6 + aI || 1;
   $('p6').textContent = (a6 / sum * 100).toFixed(1) + '%'; $('pIpo').textContent = (aI / sum * 100).toFixed(1) + '%';
-  $('ring6').setAttribute('stroke-dasharray', `${C * a6 / sum} ${C}`);
-  $('ringIpo').setAttribute('stroke-dasharray', `0 ${C * a6 / sum} ${C * aI / sum} ${C}`);
+  plot('ring', { type: 'ring', name: L('锁仓类型', 'Lock types'), big: (total / SUPPLY * 100).toFixed(3) + '%', sub: L('占 pPOLY 总量', 'of pPOLY supply'), fmt: fmt0,
+    parts: [{ name: L('6 个月', '6-month'), v: a6, color: '--s1' }, { name: 'IPO', v: aI, color: '--s2' }] });
 
   // timeline
-  const span = ROUND1 - LAUNCH, pos = (x) => Math.max(0, Math.min(100, (x - LAUNCH) / span * 100));
-  $('tlFill').style.width = pos(t) + '%';
-  $('mkNow').style.left = pos(t) + '%'; $('mkNow').firstChild.textContent = '现在 ' + bjDay(t);
-  $('mkAnn').style.left = pos(ANNOUNCE) + '%'; $('mkAnn').firstChild.textContent = '12/24 公告';
+  const span = ROUND - LAST, pos = (x) => Math.max(0, Math.min(100, (x - LAST) / span * 100));
+  $('tlFill').style.width = $('tlNow').style.left = $('mkNow').style.left = pos(t) + '%';
+  $('mkNow').firstChild.textContent = L('现在 ', 'Now ') + bjDay(t);
+  $('mkAnn').style.left = pos(ANNOUNCE) + '%'; $('mkAnn').firstChild.textContent = L('3/24 公告', '03-24 Announcement');
   placeMarks();
 
   // 回购资格汇总
-  const el = locks.filter((l) => l.elig);
-  const held = el.reduce((s, l) => s + l.held, 0);
-  $('eHeld').innerHTML = `${fmt0(held)}<small>占锁仓 ${total ? (held / total * 100).toFixed(0) : 0}%</small>`;
+  const held = locks.reduce((s, l) => s + l.held, 0), share = total ? (held / total * 100).toFixed(0) : 0;
+  $('eHeld').innerHTML = `${fmt0(held)}<small>${L(`占锁仓 ${share}%`, `${share}% of total locked`)}</small>`;
 
   drawChart(locks);
   drawCols(amts);
-  drawPrice(locks, total);
+  drawPrice(locks);
   drawFeed(locks);
   drawTable(locks, total);
   drawUnl();
@@ -525,63 +641,31 @@ let hlAddr = null;
 function setHl(a) {
   if (a === hlAddr) return;
   hlAddr = a;
-  document.querySelectorAll('[data-addr].hl').forEach((e) => e.classList.remove('hl'));
-  if (a) document.querySelectorAll(a.startsWith('g:') ? `[data-g="${a.slice(2)}"]` : `[data-addr="${a}"]`).forEach((e) => e.classList.add('hl'));
+  document.querySelectorAll('[data-addr].hit').forEach((e) => e.classList.remove('hit'));
+  if (a) document.querySelectorAll(a.startsWith('g:') ? `[data-g="${a.slice(2)}"]` : `[data-addr="${a}"]`).forEach((e) => e.classList.add('hit'));
 }
 document.addEventListener('mouseover', (e) => {
   const g = e.target.closest('[data-grp]'), el = e.target.closest('[data-addr]');
   setHl(g ? 'g:' + g.dataset.grp : el ? el.dataset.addr : null);
 });
 
+$('rounds').innerHTML = DONE.map((d) => `<tr><td class="text"><a href="https://bscscan.com/address/${BUYBACK}" target="_blank" rel="noopener" title="${L('在 BscScan 查看回购合约', 'View the buyback contract on BscScan')}">${L(d.zh, d.en)}</a></td><td>${bj(d.start, true)}</td><td>$${fmt(d.price)}</td><td>${fmt(d.quota)}</td><td><b>${fmt(d.bought)}</b></td><td>${fmt(d.price * d.bought)} USDT</td><td class="text"><span class="pill">${d.bought >= d.quota ? L('额度已用完', 'Filled') : L('未满额', 'Partly filled')}</span></td></tr>`).join('');
+
 function drawChart(locks) {
-  const svg = $('svg'), W = 640, H = 300, P = { l: 52, r: 44, t: 14, b: 28 };
   const sorted = locks.slice().sort((a, b) => a.createdAt - b.createdAt);
-  // 按北京时间日分桶；横轴取整天（首日 0 点到今天 24 点），每天一格，柱子和日期都放在格子正中
+  // 按北京时间日分桶；横轴取整天（首日 0 点到今天 24 点），柱子放在当天正中
   const dayKey = (ts) => Math.floor((ts + 8 * 3600) / 86400);
   const dayStart = (d) => d * 86400 - 8 * 3600;
-  const tNow = Math.max(now(), LAUNCH);
-  const d0 = dayKey(LAUNCH), d1 = dayKey(tNow);
-  const t0 = dayStart(d0), t1 = dayStart(d1 + 1);
+  const tNow = Math.max(now(), LAUNCH), d0 = dayKey(LAUNCH), d1 = dayKey(tNow);
   const daily = new Map();
   for (const l of sorted) daily.set(dayKey(l.createdAt), (daily.get(dayKey(l.createdAt)) || 0) + l.amount);
-  const maxCum = Math.max(sorted.reduce((s, l) => s + l.amount, 0), 1);
-  const maxDay = Math.max(...daily.values(), 1);
-  const x = (ts) => P.l + (ts - t0) / (t1 - t0) * (W - P.l - P.r);
-  const y = (v) => H - P.b - v / (maxCum * 1.08) * (H - P.t - P.b);
-  const yb = (v) => H - P.b - v / (maxDay * 1.6) * (H - P.t - P.b);
-  let g = '';
-  for (let i = 0; i <= 4; i++) { const v = maxCum * 1.08 * i / 4, yy = y(v);
-    g += `<line x1="${P.l}" x2="${W - P.r}" y1="${yy}" y2="${yy}" stroke="var(--line)"/><text x="${P.l - 6}" y="${yy + 4}" text-anchor="end">${fmt0(v)}</text>`; }
-  const bw = Math.max(4, (W - P.l - P.r) / Math.max(1, d1 - d0 + 1) * 0.6);
-  for (let d = d0; d <= d1; d++) {
-    const ts = dayStart(d) + 43200, v = daily.get(d) || 0;
-    if (v) g += `<rect x="${x(ts) - bw / 2}" y="${yb(v)}" width="${bw}" height="${H - P.b - yb(v)}" rx="2" fill="var(--acc-2)" opacity=".55"/>`;
-  }
-  const step = Math.max(1, Math.ceil((d1 - d0 + 1) / 8));
-  for (let d = d1; d >= d0; d -= step) // 从今天往回取，保证最新一天有标签
-    g += `<text x="${x(dayStart(d) + 43200)}" y="${H - 8}" text-anchor="middle">${bjDay(dayStart(d))}</text>`;
-  let cum = 0, path = `M${x(LAUNCH)},${y(0)}`;
-  const pts = [];
-  for (const l of sorted) { path += `L${x(l.createdAt)},${y(cum)}`; cum += l.amount; path += `L${x(l.createdAt)},${y(cum)}`; pts.push([l.createdAt, cum, l]); }
-  path += `L${x(tNow)},${y(cum)}`; // 曲线画到现在为止，今天剩余时段留空
-  g += `<path d="${path}L${x(tNow)},${y(0)}Z" fill="var(--acc-soft)"/><path d="${path}" fill="none" stroke="var(--acc)" stroke-width="2.2"/>`;
-  g += `<text x="${x(tNow) + 4}" y="${y(cum) + 4}" style="fill:var(--acc);font-weight:700">${fmt0(cum)}</text>`;
-  g += `<line id="hov" x1="0" x2="0" y1="${P.t}" y2="${H - P.b}" stroke="var(--sub)" stroke-dasharray="3 3" style="display:none"/>`;
-  svg.innerHTML = g;
-  const tip = $('tip'), hov = svg.querySelector('#hov');
-  svg.onmousemove = (e) => {
-    const r = svg.getBoundingClientRect(), mx = (e.clientX - r.left) / r.width * W;
-    const ts = t0 + (mx - P.l) / (W - P.l - P.r) * (t1 - t0);
-    if (ts < t0 || ts > tNow) { tip.style.display = 'none'; hov.style.display = 'none'; return; }
-    let c = 0, cnt = 0; for (const [tt, cc] of pts) { if (tt <= ts) { c = cc; cnt++; } }
-    const dv = daily.get(dayKey(ts)) || 0;
-    tip.innerHTML = `${bj(Math.floor(ts))}<br>累计 <b>${fmt(c)}</b> · ${cnt} 个地址<br>当日新增 ${fmt(dv)}`;
-    tip.style.display = 'block';
-    const left = (e.clientX - r.left) + 12;
-    tip.style.left = Math.min(left, r.width - tip.offsetWidth - 4) + 'px'; tip.style.top = (e.clientY - r.top - 10) + 'px';
-    hov.setAttribute('x1', x(ts)); hov.setAttribute('x2', x(ts)); hov.style.display = '';
-  };
-  svg.onmouseleave = () => { tip.style.display = 'none'; hov.style.display = 'none'; };
+  const at = (ts) => { let c = 0, cnt = 0; for (const l of sorted) { if (l.createdAt > ts) break; c += l.amount; cnt++; } return [c, cnt]; };
+  // 每小时一个点，鼠标停在任何一天都能读；锁仓那一刻再各加一个点，台阶的位置才准
+  const times = [...new Set([...Array.from({ length: Math.floor((tNow - LAUNCH) / 3600) + 1 }, (_, i) => LAUNCH + i * 3600), ...sorted.map((l) => l.createdAt).filter((x) => x >= LAUNCH), tNow])].sort((a, b) => a - b);
+  plot('lock', { name: L('锁仓曲线', 'Lock-up over time'), from: dayStart(d0), to: dayStart(d1 + 1), fmt: fmt0, end: 1,
+    series: [{ name: L('累计锁仓', 'Total locked'), color: '--s1', step: 1, pts: times.map((x) => [x, at(x)[0]]) }],
+    bars: { name: L('每日新增', 'Added per day'), pts: Array.from({ length: d1 - d0 + 1 }, (_, i) => [dayStart(d0 + i) + 43200, daily.get(d0 + i) || 0]) },
+    tip: (ts) => { const [c, cnt] = at(ts); return [['--s1', L('累计', 'Total'), fmt(c)], L(`${cnt} 个地址`, `${cnt} addresses`), ['--s2', L('当日新增', 'Added that day'), fmt(daily.get(dayKey(ts)) || 0)]]; } });
 }
 
 function drawCols(amts) {
@@ -589,100 +673,104 @@ function drawCols(amts) {
   const cnt = B.map(() => 0);
   for (const a of amts) { const i = B.findIndex(([u]) => a <= u + 1e-9); cnt[i < 0 ? B.length - 1 : i]++; }
   const max = Math.max(...cnt, 1), n = amts.length || 1;
-  $('cols').innerHTML = B.map(([, lab], i) => `<div class="col"><div class="n">${cnt[i]}</div><div class="p">${(cnt[i] / n * 100).toFixed(0)}%</div>
-    <div class="b" style="height:${cnt[i] / max * 70}%"></div><div class="l">${lab}</div></div>`).join('');
+  $('cols').innerHTML = B.map(([, lab], i) => `<div><b>${cnt[i]}</b>${(cnt[i] / n * 100).toFixed(0)}%<i style="height:${cnt[i] / max * 70}%"></i>${esc(lab)}</div>`).join('');
 }
 
-function drawPrice(locks, total) {
+function drawPrice(locks) {
   const base = locks.reduce((s, l) => s + l.usdtBase, 0), amt = locks.reduce((s, l) => s + l.amount, 0);
   const entry = amt ? base / amt : NaN;
   if (price) {
     $('px').innerHTML = `${fmt(price.p, 2)}<small>USD</small>`;
     const ch = price.ch;
-    $('pxChg').innerHTML = (Number.isFinite(ch) ? `<span class="${ch >= 0 ? 'up' : 'dn'}">${ch >= 0 ? '+' : ''}${ch.toFixed(2)}%</span> 24h · ` : '')
-      + `${esc(price.dex)} · 流动性 ${usd(price.liq)}`;
+    $('pxChg').textContent = keep((Number.isFinite(ch) ? `${ch >= 0 ? '+' : ''}${ch.toFixed(2)}% 24h · ` : '') + `${price.dex} · ${L('流动性', 'liquidity')} ${usd(price.liq)}`);
   }
-  const p = price ? price.p : NaN;
+  const p = price ? price.p : NaN, r = (p / ISSUE - 1) * 100;
   $('pxStats').innerHTML = [
-    ['较发行价 $15.5', Number.isFinite(p) ? (() => { const r = (p / ISSUE - 1) * 100;
-      return `<span class="${r >= 0 ? 'up' : 'dn'} strong">${r >= 0 ? '+' : ''}${r.toFixed(1)}%</span>`; })() : '—'],
-    ['锁仓均价（锁仓时）', `$${fmt(entry, 2)}`],
-    ['24h 成交额', price && Number.isFinite(price.vol) ? usd(price.vol) : '—'],
-  ].map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
+    [L('较发行价 $15.5', 'vs $15.50 issue price'), Number.isFinite(p) ? `${r >= 0 ? '+' : ''}${r.toFixed(1)}%` : '—'],
+    [L('锁仓均价（锁仓时）', 'Avg price when locked'), `$${fmt(entry, 2)}`],
+    [L('24h 成交额', '24h volume'), price && Number.isFinite(price.vol) ? usd(price.vol) : '—'],
+  ].map(([k, v]) => `<div class="tile"><div class="lab">${k}</div><div class="val">${v}</div></div>`).join('');
 }
 
-const typeTag = (t) => t === 1 ? '<span class="tag ipo">IPO</span>' : '<span class="tag m6">6 个月</span>';
-const addrLink = (a) => `<a class="mono" href="https://bscscan.com/address/${a}" target="_blank" rel="noopener" title="${a}">${short(a)}</a>`;
+const typeTag = (t) => t === 1 ? '<span class="pill" style="--k:var(--s2)"><i></i>IPO</span>' : `<span class="pill"><i></i>${L('6 个月', '6-month')}</span>`;
+const addrLink = (a) => `<a class="hex" href="https://bscscan.com/address/${a}" target="_blank" rel="noopener" title="${a}">${short(a)}</a>`;
 // 关联地址（labels.json，人工整理）：标签悬停显示依据并高亮同组
 const grpOf = (a) => groups[a.toLowerCase()];
 const grpAttr = (a) => { const g = grpOf(a); return g ? ` data-g="${g.id}"` : ''; };
-const grpTag = (a) => { const g = grpOf(a); return g ? `<span class="tag grp${g.id === 'O' ? ' off' : ''}" data-grp="${g.id}" title="${esc(g.why)}">${esc(g.id === 'O' ? '官方关联' : g.id)}</span>` : ''; };
+const grpTag = (a) => { const g = grpOf(a); return g ? `<span class="pill" data-grp="${g.id}" title="${esc(EN && g.why_en || g.why)}">${esc(g.id === 'O' ? L('官方关联', 'Paimon-linked') : g.id)}</span>` : ''; };
 
 function drawFeed(locks) {
   // 按最近一次动作排序（新锁、加仓、转 IPO）；链上只存当前状态，加仓行显示加仓后的总量
   // 提前解锁（锁仓合约事件，罚 5%，徽章销毁）也并进来；这些地址已不在锁仓列表里
-  const actTag = (l) => l.act === 'add' ? '<span class="tag act" title="加仓后总量">加仓</span> ' : l.act === 'conv' ? '<span class="tag act">转 IPO</span> ' : '';
+  const actTag = (l) => l.act === 'add' ? `<span class="pill" title="${L('加仓后总量', 'Total after top-up')}">${L('加仓', 'Top-up')}</span> ` : l.act === 'conv' ? `<span class="pill">${L('转 IPO', 'To IPO')}</span> ` : '';
   const unl = (costs && costs.unl) || [];
-  const ev = locks.map((l) => [l.lastAct, `<div data-addr="${l.owner.toLowerCase()}"${grpAttr(l.owner)}><span class="t">${bj(l.lastAct)}</span>${addrLink(l.owner)}<span>${actTag(l)}${typeTag(l.type)} <b>${fmt(l.amount)}</b></span></div>`])
-    .concat(unl.map(([t, a, ty, amt, pen, id]) => [t, `<div data-addr="${a}"${grpAttr(a)}><span class="t">${bj(t)}</span>${addrLink(a)}<span><span class="tag unl" title="提前解锁：退回 ${fmt(amt - pen)}，罚没 ${fmt(pen)}（5%），徽章 #${id} 销毁">提前解锁</span> ${typeTag(ty)} <b>−${fmt(amt)}</b></span></div>`]))
+  const row = (t, a, right) => [t, `<div data-addr="${a.toLowerCase()}"${grpAttr(a)}><time>${bj(t)}</time>${addrLink(a)}<span>${right}</span></div>`];
+  const ev = locks.map((l) => row(l.lastAct, l.owner, `${actTag(l)}${typeTag(l.type)} <b class="num">${fmt(l.amount)}</b>`))
+    .concat(unl.map(([t, a, ty, amt, pen, id]) => row(t, a, `<span class="pill warn" title="${L(`提前解锁：退回 ${fmt(amt - pen)}，罚没 ${fmt(pen)}（5%），徽章 #${id} 销毁`, `Early unlock: ${fmt(amt - pen)} returned, ${fmt(pen)} forfeited (5%), badge #${id} burned`)}">${L('提前解锁', 'Early unlock')}</span> ${typeTag(ty)} <b class="num">−${fmt(amt)}</b>`)))
     .sort((a, b) => b[0] - a[0]).slice(0, 6);
-  $('feedNote').textContent = `共 ${locks.length} 个 · 含加仓` + (unl.length ? ` · 提前解锁 ${unl.length} 次` : '');
-  $('feed').innerHTML = ev.map((x) => x[1]).join('') || '<div>暂无</div>';
+  $('feedNote').textContent = L(`共 ${locks.length} 个 · 含加仓`, `${locks.length} locks · top-ups included`) + (unl.length ? L(` · 提前解锁 ${unl.length} 次`, ` · ${unl.length} early unlocks`) : '');
+  $('feed').innerHTML = ev.map((x) => x[1]).join('') || `<div>${L('暂无', 'Nothing yet')}</div>`;
 }
 
 // 购入均价：认购（分发合约转入）按 $15.5，二级买入按实付稳定币；别的地址转入、LP 撤出无法定价，不计入
 function costCell(owner) {
   const g = costs && costs.a[owner];
-  if (!g) return `<td><span class="weak tip-u" title="${costs ? '没有这个地址的转入记录' : '均价数据未加载'}">—</span></td>`;
+  if (!g) return `<td><span class="weak tip-u" title="${costs ? L('没有这个地址的转入记录', 'No incoming transfers on record for this address') : L('均价数据未加载', 'Cost data not loaded')}">—</span></td>`;
   const [pq, bq, bc, uq] = g, q = pq + bq;
   const parts = [];
-  if (pq > 0) parts.push(`认购 ${fmt(pq)} 个 @ $15.50`);
-  if (bq > 0) parts.push(`二级买入 ${fmt(bq)} 个，均价 $${fmt(bc / bq)}`);
-  if (uq > 0.01) parts.push(`别的地址转入 / LP 撤出 ${fmt(uq)} 个，无法定价，未计入`);
-  if (q <= 0) return `<td><span class="weak tip-u" title="${esc(parts.join('\n') || '无记录')}\n没有认购或买入记录，无法估算">—</span></td>`;
+  if (pq > 0) parts.push(L(`认购 ${fmt(pq)} 个 @ $15.50`, `Subscribed: ${fmt(pq)} @ $15.50`));
+  if (bq > 0) parts.push(L(`二级买入 ${fmt(bq)} 个，均价 $${fmt(bc / bq)}`, `Bought on the market: ${fmt(bq)}, average $${fmt(bc / bq)}`));
+  if (uq > 0.01) parts.push(L(`别的地址转入 / LP 撤出 ${fmt(uq)} 个，无法定价，未计入`, `From other addresses / LP withdrawals: ${fmt(uq)}, no price available, not counted`));
+  if (q <= 0) return `<td><span class="weak tip-u" title="${esc(parts.join('\n') || L('无记录', 'No records'))}\n${L('没有认购或买入记录，无法估算', 'No subscription or purchase on record, so no estimate')}">—</span></td>`;
   const avg = (pq * ISSUE + bc) / q;
   // 能定价的数量不到全部转入的一半时，均价只代表一小部分，用浅色提示
   return `<td><span class="tip-u${q < uq ? ' weak' : ''}" title="${esc(parts.join('\n'))}">$${fmt(avg)}</span></td>`;
 }
 
+// 表格先放前几行，其余同一张表里展开，展开后在表格里滚
+function syncFold(table, button, open, rest, unit) {
+  button.hidden = rest <= 0;
+  button.textContent = open ? L('收起', 'Show less') : unit(rest);
+  button.setAttribute('aria-expanded', open);
+  table.classList.toggle('open', open);
+  if (!open) table.tBodies[0].scrollTop = 0;
+}
 const TOP = 20;
 let tblOpen = false;
-function syncFold(n) {
-  const b = $('tblMore');
-  b.style.display = n > TOP ? '' : 'none';
-  b.classList.toggle('open', tblOpen);
-  b.textContent = tblOpen ? '收起' : `展开其余 ${n - TOP} 个地址`;
-  $('tbl').classList.toggle('fold', !tblOpen);
-}
+const foldTbl = () => syncFold($('tbl'), $('tblMore'), tblOpen, S.locks.length - TOP, (k) => L(`展开其余 ${k} 个地址`, `Show ${k} more addresses`));
 // 收起后按钮跟着表格上移，滚回按钮所在位置，避免视口停在表格下方的空白处
-$('tblMore').onclick = () => { tblOpen = !tblOpen; syncFold(S.locks.length); if (!tblOpen) $('tblMore').scrollIntoView({ block: 'nearest' }); };
+$('tblMore').onclick = () => { tblOpen = !tblOpen; foldTbl(); if (!tblOpen) $('tblMore').scrollIntoView({ block: 'nearest' }); };
+const headRow = (cells) => `<tr>${cells.map(([name, title]) => `<th${title ? ` title="${title}"` : ''}>${name}</th>`).join('')}</tr>`;
 
 function drawTable(locks, total) {
   const rows = locks.slice().sort((a, b) => b.amount - a.amount || a.createdAt - b.createdAt);
-  const head = '<tr><th>#</th><th>地址</th><th>类型</th><th>数量</th><th>占比</th>'
-    + '<th title="地址钱包里未锁的 pPOLY">钱包余额</th>'
-    + '<th title="认购按 $15.5，二级买入按实付稳定币；别的地址转入、LP 撤出不计入">购入均价</th><th>锁仓（北京）</th><th>到期</th></tr>';
   const tr = (l, i) => {
     const inelig = !l.elig;
     const when = inelig
-      ? `<span class="tip-u" title="徽章 ${bj(l.createdAt)} 获得，到 12/31 首轮回购不足 30 天，无资格参与本轮回购">${bj(l.lockStart)}</span>`
+      ? `<span class="tip-u" title="${L(`徽章 ${bj(l.createdAt)} 获得，到 3/31 第二轮回购不足 30 天，无资格参与这一轮`, `Badge received ${bj(l.createdAt)}, less than 30 days before the second buyback on 03-31; not eligible for this round`)}">${bj(l.lockStart)}</span>`
       : bj(l.lockStart);
-    const cls = [inelig && 'inelig', i >= TOP && 'extra'].filter(Boolean).join(' ');
-    return `<tr data-addr="${l.owner.toLowerCase()}"${grpAttr(l.owner)}${cls ? ` class="${cls}"` : ''}><td>${i + 1}</td><td>${addrLink(l.owner)}${grpTag(l.owner)}</td><td>${typeTag(l.type)}</td><td><b>${fmt(l.amount)}</b></td>
+    const cls = [inelig && 'off', i >= TOP && 'extra'].filter(Boolean).join(' ');
+    return `<tr data-addr="${l.owner.toLowerCase()}"${grpAttr(l.owner)}${cls ? ` class="${cls}"` : ''}><td>${i + 1}</td><td>${addrLink(l.owner)}${grpTag(l.owner)}</td><td class="text">${typeTag(l.type)}</td><td><b>${fmt(l.amount)}</b></td>
     <td>${(l.amount / total * 100).toFixed(1)}%</td><td>${fmt(l.wallet)}</td>${costCell(l.owner.toLowerCase())}
-    <td>${when}</td><td>${l.type === 1 ? 'IPO 后' : bj(l.lockEnd, true).slice(0, 10)}</td></tr>`;
+    <td>${when}</td><td>${l.type === 1 ? L('IPO 后', 'After IPO') : bj(l.lockEnd, true).slice(0, 10)}</td></tr>`;
   };
-  $('tbl').innerHTML = head + rows.map(tr).join('');
-  syncFold(rows.length);
+  $('tbl').tHead.innerHTML = headRow([['#'], [L('地址', 'Address')], [L('类型', 'Type')], [L('数量', 'Amount')], [L('占比', 'Share')],
+    [L('钱包余额', 'In wallet'), L('地址钱包里未锁的 pPOLY', 'Unlocked pPOLY held in the wallet')],
+    [L('购入均价', 'Avg cost'), L('认购按 $15.5，二级买入按实付稳定币；别的地址转入、LP 撤出不计入', 'Subscriptions at $15.50, market purchases at the stablecoins paid; transfers from other addresses and LP withdrawals are not counted')],
+    [L('锁仓（北京）', 'Locked (UTC+8)')], [L('到期', 'Expires')]]);
+  $('tbl').tBodies[0].innerHTML = rows.map(tr).join('');
+  $('tbl').tBodies[0].setAttribute('aria-label', L('锁仓地址，可以上下滚动', 'Addresses with locks, scrollable'));
+  foldTbl();
   const nIn = locks.filter((l) => l.createdAt > ELIG_CUT).length;
-  $('tblNote').textContent = `按锁仓量排序 · 合约 activeLockCount ${S.activeLockCount}` + (nIn ? ` · 灰色 ${nIn} 个：徽章到 12/31 不满 30 天，无本轮回购资格` : '')
-    + (Object.keys(groups).length ? ' · 同字母标签为关联地址' : '');
+  $('tblNote').textContent = L(`按锁仓量排序 · 合约 activeLockCount ${S.activeLockCount}`, `Sorted by amount · activeLockCount ${S.activeLockCount}`)
+    + (nIn ? L(` · 灰色 ${nIn} 个：徽章到 3/31 不满 30 天，无第二轮回购资格`, ` · grey (${nIn}): badge under 30 days old on 03-31, not eligible`) : '')
+    + (Object.keys(groups).length ? L(' · 同字母标签为关联地址', ' · same letter = linked addresses') : '');
 }
 
 // 提前解锁明细：默认显示最近 5 条；现钱包余额实时读链，看解锁后有没有转走或卖出
 const UNL_TOP = 5;
 let unlOpen = false, unlBal = {}, unlBalAt = 0;
-const txLink = (h) => h ? `<a class="mono" href="https://bscscan.com/tx/${h}" target="_blank" rel="noopener" title="${h}">${h.slice(0, 8)}…</a>` : '—';
+const txLink = (h) => h ? `<a class="hex" href="https://bscscan.com/tx/${h}" target="_blank" rel="noopener" title="${h}">${h.slice(0, 8)}…</a>` : '—';
 async function loadUnlBal(addrs) {
   if (Date.now() - unlBalAt < 60000 && addrs.every((a) => a in unlBal)) return;
   unlBalAt = Date.now();
@@ -696,43 +784,42 @@ function drawUnl(noFetch) {
   const unl = ((costs && costs.unl) || []).slice().sort((a, b) => b[0] - a[0]);
   $('unlPanel').hidden = !unl.length;
   if (!unl.length) return;
-  const head = '<tr><th>解锁（北京）</th><th>地址</th><th>类型</th><th>解锁量</th><th title="提前解锁罚没 5%">罚没</th><th>到手</th>'
-    + '<th title="从首次锁仓（拿到徽章）到解锁">锁了</th><th title="地址钱包里现在的 pPOLY">现钱包余额</th><th title="解锁时销毁的徽章">徽章</th><th>交易</th></tr>';
   const tr = ([t, a, ty, amt, pen, id, tx, c], i) => {
-    const got = amt - pen, bal = unlBal[a];
-    const dur = c ? `<span class="tip-u" title="锁仓于 ${bj(c)}">${((t - c) / 86400).toFixed(1)} 天</span>` : '—';
+    const got = amt - pen, bal = unlBal[a], days = ((t - c) / 86400).toFixed(1);
+    const dur = c ? `<span class="tip-u" title="${L(`锁仓于 ${bj(c)}`, `Locked ${bj(c)}`)}">${L(`${days} 天`, `${days} days`)}</span>` : '—';
     const balCell = !Number.isFinite(bal) ? '—'
-      : `<span class="tip-u${bal < 0.01 ? ' weak' : ''}" title="解锁到手 ${fmt(got)}，现在钱包 ${fmt(bal)}${bal < got - 0.01 ? `\n比到手少 ${fmt(got - bal)}，已转出或卖出` : ''}">${fmt(bal)}</span>`;
-    return `<tr data-addr="${a}"${grpAttr(a)}${i >= UNL_TOP ? ' class="extra"' : ''}><td>${bj(t)}</td><td>${addrLink(a)}${grpTag(a)}</td><td>${typeTag(ty)}</td>
+      : `<span class="tip-u${bal < 0.01 ? ' weak' : ''}" title="${L(`解锁到手 ${fmt(got)}，现在钱包 ${fmt(bal)}`, `Received ${fmt(got)} at unlock; the wallet now holds ${fmt(bal)}`)}${bal < got - 0.01 ? '\n' + L(`比到手少 ${fmt(got - bal)}，已转出或卖出`, `${fmt(got - bal)} less than received: transferred out or sold`) : ''}">${fmt(bal)}</span>`;
+    return `<tr data-addr="${a}"${grpAttr(a)}${i >= UNL_TOP ? ' class="extra"' : ''}><td>${bj(t)}</td><td>${addrLink(a)}${grpTag(a)}</td><td class="text">${typeTag(ty)}</td>
     <td><b>${fmt(amt)}</b></td><td>${fmt(pen)}</td><td>${fmt(got)}</td><td>${dur}</td><td>${balCell}</td>
     <td><a href="https://bscscan.com/nft/${BADGE}/${id}" target="_blank" rel="noopener">#${id}</a></td><td>${txLink(tx)}</td></tr>`;
   };
-  $('unlTbl').innerHTML = head + unl.map(tr).join('');
-  $('unlTbl').classList.toggle('fold', !unlOpen);
-  const b = $('unlMore');
-  b.style.display = unl.length > UNL_TOP ? '' : 'none';
-  b.classList.toggle('open', unlOpen);
-  b.textContent = unlOpen ? '收起' : `展开其余 ${unl.length - UNL_TOP} 条`;
+  $('unlTbl').tHead.innerHTML = headRow([[L('解锁（北京）', 'Unlocked (UTC+8)')], [L('地址', 'Address')], [L('类型', 'Type')], [L('解锁量', 'Amount')], [L('罚没', 'Forfeited'), L('提前解锁罚没 5%', 'Early unlocks forfeit 5%')], [L('到手', 'Received')],
+    [L('锁了', 'Held for'), L('从首次锁仓（拿到徽章）到解锁', 'From the first lock (badge received) to the unlock')], [L('现钱包余额', 'In wallet now'), L('地址钱包里现在的 pPOLY', 'pPOLY in the wallet now')], [L('徽章', 'Badge'), L('解锁时销毁的徽章', 'Badge burned at unlock')], [L('交易', 'Tx')]]);
+  $('unlTbl').tBodies[0].innerHTML = unl.map(tr).join('');
+  $('unlTbl').tBodies[0].setAttribute('aria-label', L('提前解锁明细，可以上下滚动', 'Early unlocks, scrollable'));
+  syncFold($('unlTbl'), $('unlMore'), unlOpen, unl.length - UNL_TOP, (k) => L(`展开其余 ${k} 条`, `Show ${k} more`));
   const amt = unl.reduce((s, u) => s + u[3], 0), pen = unl.reduce((s, u) => s + u[4], 0);
-  $('unlNote').textContent = `共 ${unl.length} 次 · 解锁 ${fmt(amt)} · 罚没 ${fmt(pen)} pPOLY · 按时间倒序`;
+  $('unlNote').textContent = L(`共 ${unl.length} 次 · 解锁 ${fmt(amt)} · 罚没 ${fmt(pen)} pPOLY · 按时间倒序`, `${unl.length} total · ${fmt(amt)} unlocked · ${fmt(pen)} pPOLY forfeited · newest first`);
   if (!noFetch) loadUnlBal([...new Set(unl.map((u) => u[1]))]);
 }
 $('unlMore').onclick = () => { unlOpen = !unlOpen; drawUnl(true); if (!unlOpen) $('unlMore').scrollIntoView({ block: 'nearest' }); };
 
-// 两个时间轴标记靠近时，把文字往两边推开，且不超出右端
+// 两个时间轴标记靠近时，把文字往两边推开，且不超出两端
 function placeMarks() {
-  const W = $('mkNow').parentElement.clientWidth;
+  const W = $('tl').clientWidth;
   const [l, r] = [$('mkNow'), $('mkAnn')].map((el) => ({ el, x: el.offsetLeft, w: el.firstChild.offsetWidth })).sort((a, b) => a.x - b.x);
   const need = (l.w + r.w) / 2 + 10;
   let cl = l.x, cr = r.x;
   if (cr - cl < need) { const mid = (cl + cr) / 2; cl = mid - need / 2; cr = mid + need / 2; }
   cr = Math.min(cr, W - r.w / 2); cl = Math.min(cl, cr - need);
+  cl = Math.max(cl, l.w / 2); cr = Math.max(cr, cl + need);
   l.el.style.setProperty('--dx', cl - l.x + 'px'); r.el.style.setProperty('--dx', cr - r.x + 'px');
 }
 addEventListener('resize', placeMarks);
+document.fonts.ready.then(placeMarks);
 
 // ---------- data flow ----------
-function setLive(state, text) { const el = $('live'); el.className = 'live ' + state; $('liveText').textContent = text; }
+function setLive(state, text) { $('live').className = 'state ' + state; $('live').textContent = text; }
 
 async function loadSnapshot() {
   try {
@@ -740,8 +827,8 @@ async function loadSnapshot() {
     if (!r.ok) return;
     const j = await r.json();
     hist = j.hist || [];
-    if (!S) { S = j; render(); setLive('', `快照 ${bj(j.generatedAt)}，正在读链…`); }
-    $('footSnap').textContent = `快照生成于 ${bj(j.generatedAt, true)}（北京时间），历史记录 ${hist.length} 点。`;
+    if (!S) { S = j; render(); setLive('', L(`快照 ${bj(j.generatedAt)}，正在读链…`, `Snapshot ${bj(j.generatedAt)}, reading on-chain data…`)); }
+    $('footSnap').textContent = L(`快照生成于 ${bj(j.generatedAt, true)}（北京时间），历史记录 ${hist.length} 点。`, `Snapshot generated ${bj(j.generatedAt, true)} (Beijing time), ${hist.length} data points.`);
   } catch {}
 }
 
@@ -768,9 +855,9 @@ async function refresh() {
   try {
     const [cur] = await Promise.all([readChain(), loadPrice(), loadCosts()]);
     S = cur; render();
-    setLive('on', `链上实时 · ${bj(cur.generatedAt)} 更新`);
+    setLive('on', L(`链上实时 · ${bj(cur.generatedAt)} 更新`, `Live on-chain · updated ${bj(cur.generatedAt)}`));
   } catch (e) {
-    setLive('err', '读链失败，显示快照数据，稍后重试');
+    setLive('err', L('读链失败，显示快照数据，稍后重试', 'On-chain read failed; showing snapshot, will retry'));
     render();
   }
 }
@@ -778,12 +865,13 @@ async function refresh() {
 // 倒计时每秒走，不依赖链上数据
 function countdown(el, target, doneText) {
   const s = target - Date.now() / 1000;
+  el.classList.toggle('words', s <= 0);
   if (s <= 0) { el.textContent = doneText; return; }
   const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60), sec = Math.floor(s % 60);
-  const p = (n) => String(n).padStart(2, '0');
-  el.innerHTML = `${d}<small>天</small>${p(h)}<small>时</small>${p(m)}<small>分</small>${p(sec)}<small>秒</small>`;
+  const p = (n) => String(n).padStart(2, '0'), u = EN ? ['d', 'h', 'm', 's'] : ['天', '时', '分', '秒'];
+  el.innerHTML = `${d}<small>${u[0]}</small>${p(h)}<small>${u[1]}</small>${p(m)}<small>${u[2]}</small>${p(sec)}<small>${u[3]}</small>`;
 }
-function tick() { countdown($('cdAnn'), ANNOUNCE, '已到公告时间'); countdown($('cdR1'), ROUND1, '首轮回购已到'); }
+function tick() { countdown($('cdAnn'), ANNOUNCE, L('已到公告时间', 'Announcement time reached')); countdown($('cdRound'), ROUND, L('第二轮回购已到', 'Second buyback date reached')); }
 tick();
 setInterval(tick, 1000);
 

@@ -10,7 +10,7 @@ pPOLY 锁仓看板（非官方）：实时统计 Paimon pPOLY「Unicorn HODLer�
 
 | 路径 | 说明 |
 |---|---|
-| `lock-monitor/` | 看板页面（单个 `index.html`，无构建步骤） |
+| `lock-monitor/` | 看板页面（单个 `index.html`，无构建步骤）；`fonts/` 是裁剪过的 IBM Plex，按 OFL 授权改名为 Board Sans / Board Mono，许可证在同目录 |
 | `scripts/lock-snapshot.mjs` | 锁仓快照：Pages 构建时运行，输出 `_site/lock-monitor/snapshot.json` |
 | `scripts/lock-costs.mjs` | 购入均价：Pages 构建时增量扫链，输出 `_site/lock-monitor/costs.json` |
 | `scripts/rate-limit.test.mjs` | 限流和漏日志的回归测试（假节点，不联网） |
@@ -54,11 +54,23 @@ pPOLY 锁仓看板（非官方）：实时统计 Paimon pPOLY「Unicorn HODLer�
 
 `unl` 字段为提前解锁记录 `[时间, 地址, 锁类型, 锁仓量, 罚没, 徽章 tokenId, 交易哈希, 锁仓时间]`：锁仓合约事件 topic 以 `0xd537899c` 开头，罚 5%，徽章随之销毁。种子里的 4 条（徽章 #18 #21 #22 #36）来自 BscScan，之后由工作流根据扫链日志和交易收据按徽章去重追加；锁仓时间取解锁前的线上 `snapshot.json`，取不到就向历史节点查解锁前一个区块的 `getLock`，还不行记 0。页面「提前解锁明细」卡片用它列出每次解锁（默认 5 条），现钱包余额实时读链。
 
+## 回购轮次
+
+首轮 2026-12-31 13:00（北京）开始，单价 15.5 USDT，额度 1,000 枚全部买完，数据来自回购合约 `0xb6e7246ef8aed47a3eb8a5e04827d4492ffa09d3` 的 `currentRound`（2026-12-31 核对）。下一轮 2027-03-31，3-24 公布价格与额度，日期取自 Paimon 官网代码。
+
+轮次是手工更新的：每轮结束后改 `lock-monitor/index.html` 里的 `LAST`、`ROUND`，给 `DONE` 加一行，再改页面里写着轮次和日期的字（中英文都要改）。
+
+## 中英文
+
+默认中文，`?lang=en` 看英文，页面右上角可切换并记住选择。英文写在 `data-en` / `data-en-title` 属性、脚本的 `L(中文, 英文)` 和 `labels.json` 的 `why_en` 里，改中文时一起改。
+
+页面里 `board-style` 标记之间的样式和图表代码由看板共用样式生成，不要直接改。
+
 ## 关联地址
 
 `lock-monitor/labels.json` 为人工整理的关联地址分组（2026-12-17，依据 BscScan）：锁仓地址之间的 pPOLY 转账、首笔 gas 来源（Funded By）。交易所热钱包、DEX 路由、池子等共同来源不算关联。新出现的锁仓地址不会自动归组，需要再整理。
 
-页面「锁仓地址」表中，徽章获得时间（`createdAt`）晚于首轮回购日前 30 天的行置灰，表示无本轮回购资格（官方口径：持有徽章满 30 天；快照细则未公布）。
+页面「锁仓地址」表中，徽章获得时间（`createdAt`）晚于下一轮回购日前 30 天的行置灰，表示赶不上下一轮回购（官方口径：持有徽章满 30 天；快照细则未公布）。
 
 ## 本地预览
 
