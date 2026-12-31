@@ -295,7 +295,7 @@ const plot = (() => {
 
       let m = '';
       if (B) m += B.pts.filter(q => q[1]).map(q => `<path d="${barPath(x(q[0]) - bw / 2, bw, base, y(q[1]))}" fill="${col(q[1] > 0 ? B.up || '--s2' : B.down || B.up || '--s2')}" opacity=".8"/>`).join('');
-      if (K) m += K.pts.map(q => { let s = 0; const last = q.findLastIndex((v, i) => i && v); return q.slice(1).map((v, i) => { if (!v) return ''; const from = y(s), to = y(s += v), X = x(q[0]) - bw / 2, hh = Math.max(.5, from - to - (i + 1 === last ? 0 : 1.5)); return i + 1 === last ? `<path d="${barPath(X, bw, from, from - hh)}" fill="${col(K.colors[i])}"/>` : `<rect x="${n1(X)}" width="${n1(bw)}" y="${n1(from - hh)}" height="${n1(hh)}" fill="${col(K.colors[i])}"/>`; }).join(''); }).join('');
+      if (K) m += K.pts.map(q => { let s = 0; const last = q.reduce((l, v, i) => i && v ? i : l, -1); return q.slice(1).map((v, i) => { if (!v) return ''; const from = y(s), to = y(s += v), X = x(q[0]) - bw / 2, hh = Math.max(.5, from - to - (i + 1 === last ? 0 : 1.5)); return i + 1 === last ? `<path d="${barPath(X, bw, from, from - hh)}" fill="${col(K.colors[i])}"/>` : `<rect x="${n1(X)}" width="${n1(bw)}" y="${n1(from - hh)}" height="${n1(hh)}" fill="${col(K.colors[i])}"/>`; }).join(''); }).join('');
       if (C) m += C.map(([t, op, hh, ll, cl]) => { const X = x(t), c = col(cl >= op ? '--s1' : '--s2'), t1 = y(Math.max(op, cl)), t2 = y(Math.min(op, cl)); return `<line x1="${n1(X)}" x2="${n1(X)}" y1="${n1(y(hh))}" y2="${n1(y(ll))}" stroke="${c}"/><rect x="${n1(X - bw / 2)}" width="${n1(bw)}" y="${n1(t1)}" height="${n1(Math.max(1.5, t2 - t1))}" rx="1" fill="${c}"/>`; }).join('');
       if (p.gap && S.length > 1) {
         /* 两条线断在同样的地方就一段一段涂，不会把没数据的时段也涂上 */
@@ -308,7 +308,7 @@ const plot = (() => {
       if (S.length === 1 && !S[0].sign && zero && !p.bands?.some(q => q[3])) m += `<path d="${area(S[0], base)}" fill="${col(S[0].color)}" opacity=".13"/>`;
       m += (p.refs || []).map(([v, , c]) => `<line x1="${L}" x2="${W - R}" y1="${n1(y(v))}" y2="${n1(y(v))}" stroke="${col(c || '--warn')}" stroke-dasharray="5 4"/>`).join('');
       m += [...S].reverse().map(s => { const d = segs(s).map(r => path(s, r)).join(''), ln = (c, extra = '') => `<path d="${d}" fill="none" stroke="${col(c)}" stroke-width="1.6" stroke-linejoin="round"${extra}/>`; return s.sign ? [['--good', 'u'], ['--crit', 'd']].map(([c, q]) => `<g clip-path="url(#${id}${q})"><path d="${area(s, base)}" fill="${col(c)}" opacity=".15"/>${ln(c)}</g>`).join('') : ln(s.color); }).join('');
-      const tails = S.map(s => ({ s, q: s.pts.findLast(q => ok(q[1])) })).filter(q => q.q).map(({ s, q }) => ({ X: x(q[0]), Y: y(q[1]), v: q[1], c: s.sign ? (q[1] < 0 ? '--crit' : '--good') : s.color })).sort((q, r) => q.Y - r.Y);
+      const tails = S.map(s => ({ s, q: s.pts.slice().reverse().find(q => ok(q[1])) })).filter(q => q.q).map(({ s, q }) => ({ X: x(q[0]), Y: y(q[1]), v: q[1], c: s.sign ? (q[1] < 0 ? '--crit' : '--good') : s.color })).sort((q, r) => q.Y - r.Y);
       m += tails.filter(q => !p.gems?.some(z => Math.abs(x(z[0]) - q.X) < 14)).map(q => `<circle cx="${n1(q.X)}" cy="${n1(q.Y)}" r="3.5" fill="${col(q.c)}"/>`).join('');
       const inside = t => t >= a && t <= b;
       m = (p.strips || []).filter(q => q[1] > a && q[0] < b).map(([f0, t0, , c]) => { const X0 = x(Math.max(a, f0)); return `<rect x="${n1(X0)}" width="${n1(Math.max(2, x(Math.min(b, t0)) - X0))}" y="${n1(base - 4)}" height="8" rx="3" fill="${col(c || '--warn')}" opacity=".45"/>`; }).join('') + m;
@@ -370,14 +370,14 @@ const plot = (() => {
 
   function dots(el, o) {
     const W = Math.max(200, el.clientWidth), H = o.h || 290, L = 64, R = 16, T = 28, Bm = 46, X = o.x || {}, Y = o.y || {}, fx = X.fmt || plainNum, fy = Y.fmt || plainNum;
-    const axis = (vals, k, n) => { if (k.log) { const all = []; for (let e = -9; e < 13; e++) for (const q of [1, 2, 5]) all.push(+(q * 10 ** e).toPrecision(3)); const a = all.findLast(v => v <= Math.min(...vals)), b = all.find(v => v >= Math.max(...vals) && v > a), t = all.filter(v => v >= a && v <= b), s = Math.log10(b / a); return { t: t.length > n ? t.filter(v => Number.isInteger(+Math.log10(v).toFixed(6))) : t, p: v => Math.log10(v / a) / s }; } const t = nice(Math.min(...(k.zero === false ? [] : [0]), ...vals), Math.max(...vals), n); return { t, p: v => (v - t[0]) / (t.at(-1) - t[0]) }; };
+    const axis = (vals, k, n) => { if (k.log) { const all = []; for (let e = -9; e < 13; e++) for (const q of [1, 2, 5]) all.push(+(q * 10 ** e).toPrecision(3)); const a = all.slice().reverse().find(v => v <= Math.min(...vals)), b = all.find(v => v >= Math.max(...vals) && v > a), t = all.filter(v => v >= a && v <= b), s = Math.log10(b / a); return { t: t.length > n ? t.filter(v => Number.isInteger(+Math.log10(v).toFixed(6))) : t, p: v => Math.log10(v / a) / s }; } const t = nice(Math.min(...(k.zero === false ? [] : [0]), ...vals), Math.max(...vals), n); return { t, p: v => (v - t[0]) / (t.at(-1) - t[0]) }; };
     const ax = axis(o.pts.map(p => p[0]), X, Math.max(2, Math.min(9, Math.floor((W - L - R) / 70)))), ay = axis(o.pts.map(p => p[1]), Y, Y.log ? 7 : 4), px = v => L + ax.p(v) * (W - L - R), py = v => H - Bm - ay.p(v) * (H - T - Bm);
     const ref = Y.ref && `<line x1="${L}" x2="${W - R}" y1="${n1(py(Y.ref[0]))}" y2="${n1(py(Y.ref[0]))}" stroke="var(--warn)" stroke-dasharray="5 4"/><text x="${W - R}" y="${n1(py(Y.ref[0]) - 6)}" text-anchor="end">${esc(Y.ref[1])}</text>`;
     el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.name || '')}">${ay.t.map(v => `<line x1="${L}" x2="${W - R}" y1="${n1(py(v))}" y2="${n1(py(v))}" stroke="var(--grid)"/><text x="${L - 8}" y="${n1(py(v) + 4)}" text-anchor="end">${esc(fy(v))}</text>`).join('')}${ax.t.map(v => `<text x="${n1(px(v))}" y="${H - Bm + 19}" text-anchor="${px(v) > W - R - 20 ? 'end' : 'middle'}">${esc(fx(v))}</text>`).join('')}<text x="${L}" y="13">${esc(Y.name || '')}</text><text x="${W - R}" y="${H - 4}" text-anchor="end">${esc(X.name || '')}</text>${ref || ''}${o.pts.map(p => `<g data-tip="${esc(`${p[2] || ''}\n${X.name || ''} ${fx(p[0])}\n${Y.name || ''} ${fy(p[1])}`)}"><circle cx="${n1(px(p[0]))}" cy="${n1(py(p[1]))}" r="12" fill="transparent"/><circle cx="${n1(px(p[0]))}" cy="${n1(py(p[1]))}" r="5" fill="${col(p[3] || '--s1')}" fill-opacity=".75" stroke="var(--halo)" stroke-width="1.5"/></g>`).join('')}</svg>`;
   }
 
   const kinds = { time, ring, fall, pair, dots }, live = new Map();
-  const draw = el => { const q = live.get(el), w = el.clientWidth; if (w && w !== q.w) { q.w = w; if (el.matches(':hover')) hide(); kinds[q.o.type || 'time'](el, q.o); } };
+  const draw = el => { const q = live.get(el), w = el.clientWidth; if (w && w !== q.w) { q.w = w; if (el.matches(':hover')) hide(); try { kinds[q.o.type || 'time'](el, q.o); } catch (e) { console.error(e); } } }; // 一张图画不出来，不能连累页面其他部分
   const ro = new ResizeObserver(list => list.forEach(e => draw(e.target)));
   /* 再调一次就是更新：plot('名字',{…新的参数}) */
   return (name, o) => document.querySelectorAll(`[data-chart="${name}"]`).forEach(el => { live.set(el, { o, w: 0 }); draw(el); ro.observe(el); });
@@ -852,14 +852,11 @@ async function loadCosts() {
 }
 
 async function refresh() {
-  try {
-    const [cur] = await Promise.all([readChain(), loadPrice(), loadCosts()]);
-    S = cur; render();
-    setLive('on', L(`链上实时 · ${bj(cur.generatedAt)} 更新`, `Live on-chain · updated ${bj(cur.generatedAt)}`));
-  } catch (e) {
-    setLive('err', L('读链失败，显示快照数据，稍后重试', 'On-chain read failed; showing snapshot, will retry'));
-    render();
-  }
+  // 只有读链出错才算读链失败，画页面出错不混进来
+  const [cur] = await Promise.all([readChain().catch(() => null), loadPrice(), loadCosts()]);
+  if (cur) { S = cur; setLive('on', L(`链上实时 · ${bj(cur.generatedAt)} 更新`, `Live on-chain · updated ${bj(cur.generatedAt)}`)); }
+  else setLive('err', L('读链失败，显示快照数据，稍后重试', 'On-chain read failed; showing snapshot, will retry'));
+  render();
 }
 
 // 倒计时每秒走，不依赖链上数据
