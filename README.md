@@ -66,7 +66,7 @@ pPOLY 锁仓看板（非官方）：实时统计 Paimon pPOLY「Unicorn HODLer�
 
 页面里 `board-style` 标记之间的样式和图表代码由看板共用样式生成，不要直接改。
 
-页脚浏览量用 blog 的 GoatCounter 站点 `bibi45`：`views.js` 是看板共用脚本，`goatcounter.js` 是官方脚本原样（ISC 许可）。公开数字最多晚 4 小时，读不到或还是 0 时不显示。
+页脚浏览量用 blog 的 GoatCounter 站点 `bibi45`：`views.js` 是看板共用脚本，`goatcounter.js` 是官方脚本原样（ISC 许可）。公开数字最多晚 4 小时，读不到或还是 0 时不显示。只在 `juiceless.cn` 上计数，本机预览和 fork 不计。
 
 ## 关联地址
 
